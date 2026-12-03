@@ -217,23 +217,23 @@ async function backfillEmployerPension() {
   // (e.g. Sharing in Success). Only fills fields that are empty.
   try {
     const D = (await readStore()).data;
-    const todo = (D.payslips || []).filter(s => s.file && (s.employerPension === undefined || s.bonusRead === undefined));
+    const todo = (D.payslips || []).filter(s => s.file && (s.employerPension === undefined || s.linesRead !== 2));
     if (!todo.length) return;
     const found = {};
     for (const s of todo) {
       let f = {};
       try { f = CORE.parsePayslipItems(await slipItems(await fsp.readFile(path.join(SLIP_DIR, s.id + '.pdf'))), !!s.pensionSacrifice).fields; } catch {}
-      found[s.id] = { employerPension: f.employerPension ?? null, bonus: f.bonus ?? null };
+      found[s.id] = { employerPension: f.employerPension ?? null, bonus: f.bonus ?? null, holidaySold: f.holidaySold ?? null };
     }
-    let ep = 0, bn = 0;
+    let ep = 0, bn = 0, hs = 0;
     await mutate((D) => {
       for (const s of D.payslips || []) {
         const x = found[s.id]; if (!x) continue;
         if (s.employerPension === undefined) { s.employerPension = x.employerPension; if (x.employerPension != null) ep++; }
-        if (s.bonusRead === undefined) { if (!s.bonus && x.bonus) { s.bonus = x.bonus; bn++; } s.bonusRead = true; }
+        if (s.linesRead !== 2) { if (!s.bonus && x.bonus) { s.bonus = x.bonus; bn++; } if (!s.holidaySold && x.holidaySold) { s.holidaySold = x.holidaySold; hs++; } delete s.bonusRead; s.linesRead = 2; }
       }
     });
-    console.log(`Re-read ${todo.length} stored payslips: ${ep} employer pension figures, ${bn} bonuses found`);
+    console.log(`Re-read ${todo.length} stored payslips: ${ep} employer pension figures, ${bn} bonuses, ${hs} holiday-sold lines`);
   } catch (e) { console.error('Payslip re-read failed:', e.message); }
 }
 setTimeout(backfillEmployerPension, 3000).unref();

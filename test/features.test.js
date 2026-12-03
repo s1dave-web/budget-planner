@@ -97,6 +97,7 @@ test('pay breakdown: overtime, bonus and other extra pay from payslips', () => {
   const D = { payslips: [
     { id: 'a', payDate: '2026-06-23', gross: 5078.46, pension: 169.6, pensionSacrifice: true, basic: 3392.08, overtime: 985 },
     { id: 'b', payDate: '2026-05-23', gross: 3728.8, pension: 169.6, pensionSacrifice: true, basic: 3392.08, overtime: 443.4 },
+    { id: 'd', payDate: '2026-08-23', gross: 3285.4, pension: 169.6, pensionSacrifice: true, basic: 3392.08, overtime: null, holidaySold: 62.92 },
     { id: 'c', payDate: '2026-07-23', gross: 3500, pension: 169.6, pensionSacrifice: true, basic: 3392.08, overtime: null, bonus: 277.52 },
   ] };
   const P = C.payBreakdown(D);
@@ -108,4 +109,5 @@ test('pay breakdown: overtime, bonus and other extra pay from payslips', () => {
   assert.strictEqual(y.overtime, 1428.4); assert.strictEqual(y.overtime_months, 2);
   assert.ok(y.overtime_net > 1428.4 * 0.5 && y.overtime_net < 1428.4 * 0.75);
   assert.deepStrictEqual(P.extras.map(e => e.id), ['a', 'c']);
+  assert.strictEqual(P.months.find(m => m.id === 'd').extra, 0); assert.strictEqual(y.holiday_sold, 62.92);
 });
