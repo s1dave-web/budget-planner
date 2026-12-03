@@ -416,9 +416,9 @@ function solarPart() {
   </div>
   <div class="card" style="margin-top:14px">
     <div class="head" style="margin-bottom:8px"><b class="note-hand" style="font-size:22px">Saved each month</b><div class="row-btns"><button class="btn sm" data-act="solar-month">＋ Add a month</button><button class="btn sm ghost" data-act="solar-edit">Settings</button></div></div>
-    ${last.length ? `<div class="pbars">${last.map(m => `<div class="pb" title="${m.generated} kWh generated, ${m.exported} exported"><div class="stack" style="height:${m.saving / mx * 100}%"><i style="flex:1;background:var(--gold)"></i></div><small>${keyLabel(m.month)} ${m.month.slice(2, 4)}<br><b>${money(Math.round(m.saving))}</b></small></div>`).join('')}</div>`
+    ${last.length ? `<div class="pbars">${last.map(m => `<div class="pb" title="${m.method === 'bills' ? `Would have cost ${money(m.without_system, { pence: true })}, actually ${money(m.actual_cost, { pence: true })}` : `${m.generated} kWh generated, ${m.exported} exported`}"><div class="stack" style="height:${m.saving / mx * 100}%"><i style="flex:1;background:var(--gold)"></i></div><small>${keyLabel(m.month)} ${m.month.slice(2, 4)}<br><b>${money(Math.round(m.saving))}</b></small></div>`).join('')}</div>`
       : `<p class="sub">No months yet. ${S.ha ? 'Home Assistant readings will start filling this in.' : 'Add months by hand, or connect Home Assistant in Settings to fill them in automatically.'}</p>`}
-    <p class="sub">Saving = solar you used yourself × ${S.import_rate ?? '?'}p + exported × ${S.export_rate ?? '?'}p. Battery charging from the grid isn’t counted.</p>
+    <p class="sub">${S.months.some(m => m.method === 'bills') || S.baseline_rate ? `Saving = what the house used at the standard rate (${S.baseline_rate ?? '?'}p, the price cap) − what the grid actually cost after export payments. That includes the battery’s cheap-rate charging.` : `Saving = solar you used yourself × ${S.import_rate ?? '?'}p + exported × ${S.export_rate ?? '?'}p. Battery charging from the grid isn’t counted.`}</p>
   </div>`;
 }
 function solarEdit() {
@@ -426,6 +426,7 @@ function solarEdit() {
   openSheet(`<h3>Solar panels</h3>
     <div class="frow">${F('System cost (£)', `<input name="cost" type="number" step="1" value="${esc(S.cost ?? '')}">`)}${F('Installed', `<input name="installed" type="date" value="${esc(S.installed || '')}">`)}</div>
     <div class="frow">${F('Electricity price (p/kWh)', `<input name="import_rate" type="number" step="0.01" value="${esc(S.import_rate ?? '')}">`, 'What you’d pay to import')}${F('Export price (p/kWh)', `<input name="export_rate" type="number" step="0.01" value="${esc(S.export_rate ?? '')}">`, 'What you’re paid for export')}</div>
+    <div class="frow">${F('Standard tariff (p/kWh)', `<input name="baseline_rate" type="number" step="0.01" value="${esc(S.baseline_rate ?? '')}" placeholder="e.g. 26.32">`, 'What a normal tariff would charge — the price cap rate. Used to work out what you’d pay with no panels or battery.')}<div></div></div>
     <div class="frow">${F('Saved before tracking (£)', `<input name="saved_before" type="number" step="1" value="${esc(S.saved_before ?? '')}" placeholder="0">`)}${F('Expected saving a year (£)', `<input name="expected_yearly" type="number" step="1" value="${esc(S.expected_yearly ?? '')}" placeholder="used until real months exist">`)}</div>
     <div class="frow">${F('Paid for with', `<select name="debt"><option value="">—</option>${D.debts.map(d => `<option value="${esc(d.id)}" ${S.debt === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>`)}<div></div></div>
     <div class="sheet-actions">${S.cost ? '<button class="btn danger" data-s="del">Remove</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
@@ -433,7 +434,7 @@ function solarEdit() {
       const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
       if (s === 'cancel') return closeSheet();
       if (s === 'del') { if (confirm('Remove solar tracking and its months?')) { delete D.solar; closeSheet(); commit(); } return; }
-      for (const k of ['cost', 'import_rate', 'export_rate', 'saved_before', 'expected_yearly']) S[k] = val(k) === '' ? null : +val(k);
+      for (const k of ['cost', 'import_rate', 'export_rate', 'baseline_rate', 'saved_before', 'expected_yearly']) S[k] = val(k) === '' ? null : +val(k);
       S.installed = val('installed') || null; S.debt = val('debt') || null;
       closeSheet(); commit();
     };
@@ -444,15 +445,18 @@ function solarMonth() {
   openSheet(`<h3>Solar month</h3>
     <div class="frow">${F('Month', `<input name="month" type="month" value="${prevKey(today().slice(0, 7))}">`)}<div></div></div>
     <div class="frow">${F('Generated (kWh)', `<input name="generated" type="number" step="0.1" inputmode="decimal">`)}${F('Exported (kWh)', `<input name="exported" type="number" step="0.1" inputmode="decimal">`)}</div>
+    <div class="frow">${F('House used (kWh)', `<input name="consumption" type="number" step="0.1" inputmode="decimal" placeholder="optional">`)}${F('Grid bill (£)', `<input name="import_cost" type="number" step="0.01" inputmode="decimal" placeholder="optional">`, 'Electricity imported, before standing charge')}</div>
+    <div class="frow">${F('Export earnings (£)', `<input name="export_value" type="number" step="0.01" inputmode="decimal" placeholder="optional">`)}<div></div></div>
     <div class="frow">${F('Saving (£) <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="saving" type="number" step="0.01" placeholder="worked out from the rates">`)}<div></div></div>
     <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
-    el.querySelector('[name=month]').onchange = () => { const e = S.entries.find(x => x.month === val('month')); if (e) { el.querySelector('[name=generated]').value = e.generated; el.querySelector('[name=exported]').value = e.exported; el.querySelector('[name=saving]').value = e.saving ?? ''; } };
+    el.querySelector('[name=month]').onchange = () => { const e = S.entries.find(x => x.month === val('month')); if (e) { el.querySelector('[name=generated]').value = e.generated; el.querySelector('[name=exported]').value = e.exported; el.querySelector('[name=saving]').value = e.saving ?? ''; for (const k of ['consumption', 'import_cost', 'export_value']) el.querySelector(`[name=${k}]`).value = e[k] ?? ''; } };
     el.onclick = (e) => {
       const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
       if (s === 'cancel') return closeSheet();
       if (!val('month')) return toast('Pick the month');
       S.entries = S.entries.filter(x => x.month !== val('month'));
-      S.entries.push({ month: val('month'), generated: +val('generated') || 0, exported: +val('exported') || 0, ...(val('saving') !== '' ? { saving: +val('saving') } : {}), source: 'manual' });
+      const opt = (k) => val(k) !== '' ? { [k]: +val(k) } : {};
+      S.entries.push({ month: val('month'), generated: +val('generated') || 0, exported: +val('exported') || 0, ...opt('consumption'), ...opt('import_cost'), ...opt('export_value'), ...(val('consumption') !== '' && S.baseline_rate ? { baseline_rate: S.baseline_rate } : {}), ...opt('saving'), source: 'manual' });
       closeSheet(); commit();
     };
   });
@@ -581,12 +585,15 @@ function haSetup() {
     <p class="sub" style="margin-top:-8px">Your server reads two lifetime energy counters every hour and adds the difference to this month. Create a token in Home Assistant under <b>Profile → Security → Long-lived access tokens</b>.</p>
     <div class="frow">${F('Home Assistant address', `<input name="url" placeholder="https://ha.example.com">`)}${F('Access token', `<input name="token" type="password" autocomplete="off" placeholder="unchanged if left empty">`)}</div>
     <div class="frow">${F('Solar generated (total kWh)', `<input name="generated" placeholder="sensor.lux_solar_output_total">`)}${F('Exported to grid (total kWh)', `<input name="exported" placeholder="sensor.lux_power_to_grid_total">`)}</div>
+    <p class="sub" style="margin:4px 0 8px">For the most accurate saving (it counts the battery too), add these — the Energy dashboard creates the cost ones:</p>
+    <div class="frow">${F('House consumption (total kWh)', `<input name="consumption" placeholder="sensor.lux_home_consumption_total">`)}${F('Grid import cost (total £)', `<input name="import_cost" placeholder="sensor.lux_power_from_grid_total_cost">`)}</div>
+    <div class="frow">${F('Export earnings (total £)', `<input name="export_value" placeholder="sensor.lux_power_to_grid_total_compensation">`)}<div></div></div>
     <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Connect</button></div>`, async (el) => {
-    try { const s = await (await api('/api/solar-ha')).json(); for (const k of ['url', 'generated', 'exported']) el.querySelector(`[name=${k}]`).value = s[k] || ''; } catch {}
+    try { const s = await (await api('/api/solar-ha')).json(); for (const k of ['url', 'generated', 'exported', 'consumption', 'import_cost', 'export_value']) el.querySelector(`[name=${k}]`).value = s[k] || ''; } catch {}
     el.onclick = async (e) => {
       const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
       if (s === 'cancel') return closeSheet();
-      const r = await api('/api/solar-ha', { method: 'PUT', body: JSON.stringify({ url: val('url'), token: val('token'), generated: val('generated'), exported: val('exported') }) }); const j = await r.json();
+      const r = await api('/api/solar-ha', { method: 'PUT', body: JSON.stringify({ url: val('url'), token: val('token'), generated: val('generated'), exported: val('exported'), consumption: val('consumption'), import_cost: val('import_cost'), export_value: val('export_value') }) }); const j = await r.json();
       if (!r.ok) return toast(j.error || 'Failed');
       closeSheet(); toast(`Connected: ${Math.round(j.generated_now)} kWh generated so far`); render();
     };

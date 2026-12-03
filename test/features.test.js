@@ -86,3 +86,9 @@ test('solar payback', () => {
 test('Trading 212 tickers are tidied', () => {
   assert.strictEqual(C.t212Ticker('VWRPl_EQ'), 'VWRP'); assert.strictEqual(C.t212Ticker('VFEMl_EQ'), 'VFEM'); assert.strictEqual(C.t212Ticker('AAPL_US_EQ'), 'AAPL');
 });
+
+test('solar saving from bills counts the battery: house use at the standard rate minus the real grid cost', () => {
+  const D = { solar: { cost: 10000, baseline_rate: 26.32, entries: [{ month: '2026-11', generated: 154.6, exported: 113.2, consumption: 606, import_cost: 54.34, export_value: 13.58 }] } };
+  const m = C.solarSummary(D).months[0];
+  assert.strictEqual(m.method, 'bills'); assert.strictEqual(m.without_system, 159.5); assert.strictEqual(m.actual_cost, 40.76); assert.strictEqual(m.saving, 118.74);
+});
