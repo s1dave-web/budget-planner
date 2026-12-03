@@ -178,11 +178,12 @@ async function handle(req, res) {
   if (isOauthPath && !PASSWORD) return send(res, 503, { error: 'Set APP_PASSWORD to enable the MCP connector' }, CORS);
   if (p.startsWith('/.well-known/oauth-protected-resource')) return send(res, 200, oauth.resourceMetadata(baseUrl(req)), CORS);
   if (p.startsWith('/.well-known/oauth-authorization-server')) return send(res, 200, oauth.metadata(baseUrl(req)), CORS);
-  if (p === '/oauth/register' && req.method === 'POST') { const r = oauth.register(await readBody(req, 1e4).catch(() => null)); return send(res, r.status, r.body, CORS); }
+  if (p === '/oauth/register' && req.method === 'POST') { const r = oauth.register(await readBody(req, 1e4).catch(() => null)); if (r.status !== 201) res.logNote = r.body.error_description; return send(res, r.status, r.body, CORS); }
   if (p === '/oauth/token' && req.method === 'POST') {
     const ct = req.headers['content-type'] || '';
     const form = ct.includes('json') ? await readBody(req, 1e4).catch(() => ({})) : await readForm(req);
     const r = oauth.token(form, (req.headers.authorization || '').replace(/^Basic\s+/i, '') || null);
+    req.rpcInfo = `grant=${form.grant_type || '?'}`; if (r.status !== 200) res.logNote = `${r.body.error}: ${r.body.error_description}`;
     return send(res, r.status, r.body, { ...CORS, 'Cache-Control': 'no-store' });
   }
   if (p === '/oauth/authorize') {
@@ -190,17 +191,22 @@ async function handle(req, res) {
     const q = req.method === 'POST' ? await readForm(req) : Object.fromEntries(url.searchParams);
     const r = oauth.authorize(q, req.method === 'POST' ? (q.password || '') : undefined);
     if (r.failed) { const n = (failed.get(ip) || 0) + 1; failed.set(ip, n); await new Promise(z => setTimeout(z, Math.min(10000, 500 * n))); }
+    if (r.status === 400) res.logNote = 'authorize rejected: bad client/redirect/PKCE params';
     if (r.redirect) { failed.delete(ip); res.writeHead(302, { ...SEC_HEADERS, Location: r.redirect }); return res.end(); }
     return send(res, r.status, r.page, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'" });
   }
   if (p === '/mcp') {
     const tok = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     const ok = tok && ((MCP_TOKEN && sameHash(tok, MCP_TOKEN)) || oauth.verifyAccess(tok));
+    if (!ok) res.logNote = tok ? 'bearer token not valid (expired, or the connector was registered before a restart/secret change)' : 'no bearer token';
     if (!ok) return send(res, 401, { error: 'unauthorized' }, { ...CORS, 'WWW-Authenticate': `Bearer resource_metadata="${baseUrl(req)}/.well-known/oauth-protected-resource"` });
+    if (req.method === 'HEAD') { res.writeHead(200, CORS); return res.end(); }
     if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { ...CORS, Allow: 'POST' });
     const body = await readBody(req, 1e6).catch(() => undefined);
     if (body === undefined) return send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, CORS);
+    req.rpcInfo = (Array.isArray(body) ? body : [body]).map(m => m?.method === 'tools/call' ? `tools/call:${m.params?.name}` : m?.method).join(',');
     const out = await mcp(body);
+    for (const o of [].concat(out || [])) if (o.error) res.logNote = `rpc error ${o.error.code}: ${o.error.message}`; else if (o.result?.isError) res.logNote = o.result.content?.[0]?.text?.slice(0, 160);
     if (!out) { res.writeHead(202, CORS); return res.end(); }
     return send(res, 200, out, CORS);
   }
@@ -293,5 +299,15 @@ async function handle(req, res) {
   } catch { send(res, 404, 'not found'); }
 }
 
-http.createServer((req, res) => handle(req, res).catch(e => { console.error(e); if (!res.headersSent) send(res, 500, { error: 'server error' }); }))
+const LOG_ALL = process.env.LOG_REQUESTS === 'all';
+http.createServer((req, res) => {
+  const t0 = Date.now(), p = (req.url || '').split('?')[0];
+  if (LOG_ALL || p === '/mcp' || p.startsWith('/oauth/') || p.startsWith('/.well-known/')) {
+    res.on('finish', () => {
+      const who = (req.headers['user-agent'] || '-').slice(0, 40), ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+      console.log(`${new Date().toISOString()} ${req.method} ${p} ${res.statusCode} ${Date.now() - t0}ms ${req.rpcInfo || ''} ip=${ip} ua="${who}"${res.logNote ? ' — ' + res.logNote : ''}`);
+    });
+  }
+  handle(req, res).catch(e => { console.error(e); res.logNote = String(e.message || e); if (!res.headersSent) send(res, 500, { error: 'server error' }); });
+})
   .listen(PORT, () => console.log(`Budget Planner on :${PORT}${PASSWORD ? '' : '  (WARNING: no APP_PASSWORD set — open to anyone)'}`));
