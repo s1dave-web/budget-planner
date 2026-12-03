@@ -213,19 +213,28 @@ async function slipItems(bytes) {
   return items;
 }
 async function backfillEmployerPension() {
+  // Re-read stored payslip PDFs once for lines added to the reader later: employer pension, and bonuses
+  // (e.g. Sharing in Success). Only fills fields that are empty.
   try {
     const D = (await readStore()).data;
-    const todo = (D.payslips || []).filter(s => s.file && s.employerPension === undefined);
+    const todo = (D.payslips || []).filter(s => s.file && (s.employerPension === undefined || s.bonusRead === undefined));
     if (!todo.length) return;
     const found = {};
     for (const s of todo) {
-      let v = null;
-      try { const r = CORE.parsePayslipItems(await slipItems(await fsp.readFile(path.join(SLIP_DIR, s.id + '.pdf'))), !!s.pensionSacrifice); v = r.fields.employerPension ?? null; } catch {}
-      found[s.id] = v;
+      let f = {};
+      try { f = CORE.parsePayslipItems(await slipItems(await fsp.readFile(path.join(SLIP_DIR, s.id + '.pdf'))), !!s.pensionSacrifice).fields; } catch {}
+      found[s.id] = { employerPension: f.employerPension ?? null, bonus: f.bonus ?? null };
     }
-    await mutate((D) => { for (const s of D.payslips || []) if (s.id in found && s.employerPension === undefined) s.employerPension = found[s.id]; });
-    console.log(`Employer pension read from ${Object.values(found).filter(v => v != null).length} of ${todo.length} stored payslips`);
-  } catch (e) { console.error('Employer pension backfill failed:', e.message); }
+    let ep = 0, bn = 0;
+    await mutate((D) => {
+      for (const s of D.payslips || []) {
+        const x = found[s.id]; if (!x) continue;
+        if (s.employerPension === undefined) { s.employerPension = x.employerPension; if (x.employerPension != null) ep++; }
+        if (s.bonusRead === undefined) { if (!s.bonus && x.bonus) { s.bonus = x.bonus; bn++; } s.bonusRead = true; }
+      }
+    });
+    console.log(`Re-read ${todo.length} stored payslips: ${ep} employer pension figures, ${bn} bonuses found`);
+  } catch (e) { console.error('Payslip re-read failed:', e.message); }
 }
 setTimeout(backfillEmployerPension, 3000).unref();
 

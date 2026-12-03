@@ -810,12 +810,36 @@ function vHistory() {
     ${historyChart(H)}
   </div>
   <h2>Tax years</h2><div class="card" style="overflow-x:auto;padding:10px 16px"><table class="ptable"><tr><th>Year</th><th>Slips</th><th>Gross</th><th>Tax</th><th>NI</th><th>Pension</th><th>Net</th><th>Net / month</th><th>Gross change</th></tr>${yrRows}</table></div>
+  ${payExtrasPart()}
   <h2>Pay rises</h2><div class="card">${rises.length ? `<ul class="timeline">${rises.map(r => `<li class="${r.change < 0 ? 'down' : ''}"><div class="when">${monthYear(r.date)}</div>
       <div class="what">${r.change >= 0 ? '+' : '−'}${money(Math.abs(r.change), { pence: true })} a month <span class="${r.change >= 0 ? 'pos' : 'neg'}">(${r.pct >= 0 ? '+' : ''}${r.pct}%)</span></div>
       <div class="sub">${money(Math.round(r.yearly_from))} → ${money(Math.round(r.yearly_to))} a year</div></li>`).join('')}</ul>`
       : `<div class="empty" style="padding:14px">${H.basic_now ? 'No changes to your basic salary yet' : 'Pay rises are spotted from the basic salary line on your payslips'}</div>`}</div>
   <h2>Add more</h2><div class="row-btns">${uploadButtons()}</div>`;
 }
+function payExtrasPart() {
+  const P = Core.payBreakdown(D); if (!P) return '';
+  const cur = P.years[P.years.length - 1], prev = [...P.years].reverse().find(y => y.complete && y.start < cur.start), L = P.last_12_months, T = P.totals;
+  const mx = Math.max(...P.years.map(y => y.total)) || 1;
+  const bar = (y) => `<div class="pb" title="${y.tax_year}: basic ${money(Math.round(y.basic))}, overtime ${money(Math.round(y.overtime))}, bonus ${money(Math.round(y.bonus))}, other ${money(Math.round(y.extra))}"><div class="stack" style="height:${y.total / mx * 100}%">
+    <i style="flex:${y.extra};background:#9aa5b1"></i><i style="flex:${y.bonus};background:var(--gold)"></i><i style="flex:${y.overtime};background:var(--in)"></i><i style="flex:${y.basic};background:var(--accent)"></i></div><small>${y.tax_year.replace(/^20/, '')}</small></div>`;
+  const rows = P.years.map(y => `<tr><td><b>${y.tax_year}</b>${y.complete ? '' : ' <span class="badge">part</span>'}</td><td>${money(Math.round(y.basic))}</td><td><b>${money(Math.round(y.overtime))}</b></td><td>${y.overtime_on_top_of_basic_pct ? '+' + y.overtime_on_top_of_basic_pct + '%' : '—'}</td><td>${y.overtime_months}/${y.payslips}</td><td class="pos">${money(Math.round(y.overtime_net))}</td><td>${y.bonus ? money(Math.round(y.bonus)) : '—'}</td><td>${y.extra ? money(Math.round(y.extra)) : '—'}</td><td><b>${money(Math.round(y.total))}</b></td></tr>`).join('');
+  const ex = [...P.extras].reverse().slice(0, 24);
+  return `<h2>Overtime &amp; extra pay</h2>
+  <div class="grid g4">
+    <div class="card stat hero"><div class="label">Overtime ${cur.tax_year}</div><div class="value num">${money(Math.round(cur.overtime))}</div><div class="hint">≈ ${money(Math.round(cur.overtime_net))} take-home · ${cur.overtime_months} of ${cur.payslips} months</div></div>
+    <div class="card stat"><div class="label">Last 12 months</div><div class="value num">${money(Math.round(L.overtime))}</div><div class="hint">+${L.overtime_on_top_of_basic_pct}% on top of basic · ${money(Math.round(L.avg_overtime_month))}/mo</div></div>
+    <div class="card stat"><div class="label">${prev ? 'Overtime ' + prev.tax_year : 'Overtime in total'}</div><div class="value num">${money(Math.round(prev ? prev.overtime : T.overtime))}</div><div class="hint">${prev ? `${prev.overtime_pct_of_pay}% of that year’s pay` : `≈ ${money(Math.round(T.overtime_net))} take-home`}</div></div>
+    <div class="card stat"><div class="label">Bonuses &amp; extras</div><div class="value num">${money(Math.round(L.bonus + L.extra))}</div><div class="hint">last 12 months${L.bonus ? ` · bonus ${money(Math.round(L.bonus))}` : ''}</div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="head" style="margin-bottom:8px"><b class="note-hand" style="font-size:22px">What made up your pay</b><div class="legend"><span><i style="background:var(--accent)"></i>Basic</span><span><i style="background:var(--in)"></i>Overtime</span><span><i style="background:var(--gold)"></i>Bonus</span><span><i style="background:#9aa5b1"></i>Other extras</span></div></div>
+    <div class="pbars">${P.years.map(bar).join('')}</div>
+    <p class="sub">Pay before salary sacrifice, per tax year. Since ${monthYear(P.months[0].date)} overtime has added <b>${money(Math.round(T.overtime))}</b> (≈ ${money(Math.round(T.overtime_net))} after tax and NI), ${T.overtime_on_top_of_basic_pct}% on top of your basic.</p></div>
+  <div class="card" style="overflow-x:auto;padding:10px 16px;margin-top:14px"><table class="ptable"><tr><th>Year</th><th>Basic</th><th>Overtime</th><th>On top of basic</th><th>Months</th><th>≈ Take-home</th><th>Bonus</th><th>Other extras</th><th>Total pay</th></tr>${rows}</table></div>
+  ${ex.length ? `<div class="card" style="margin-top:14px"><b>Bonuses and extra payments</b><p class="sub" style="margin:4px 0 8px">Pay that isn’t basic or overtime, e.g. Sharing in Success, back pay or sold holiday. Tap “It’s a bonus” to count one as a bonus.</p>
+    ${ex.map(e => `<div class="mini-row"><span>${fmtDate(e.date, false)} ${e.date.slice(0, 4)}${e.note ? ` <small class="sub">${esc(e.note)}</small>` : ''}</span><b class="num">${e.bonus ? `<span class="badge ok">Bonus</span> ${money(e.bonus, { pence: true })}` : ''}${e.bonus && e.extra >= 150 ? ' + ' : ''}${e.extra >= 150 ? money(e.extra, { pence: true }) : ''}</b>${e.extra >= 150 ? `<button class="btn sm ghost" data-act="mark-bonus" data-id="${esc(e.id)}">It’s a bonus</button>` : e.bonus ? `<button class="btn sm ghost" data-act="unmark-bonus" data-id="${esc(e.id)}">Not a bonus</button>` : '<span></span>'}</div>`).join('')}</div>` : ''}`;
+}
+
 function historyChart(H) {
   const pts = H.months, narrow = window.innerWidth < 600;
   const W = narrow ? 420 : 940, Hh = narrow ? 240 : 290, L = narrow ? 40 : 54, R = 12, T = 16, B = 26;
@@ -1136,13 +1160,14 @@ function editSlip(id, prefill, file) {
     <label class="toggle"><input type="checkbox" name="pensionSacrifice" ${s.pensionSacrifice ? 'checked' : ''}> Pension is salary sacrifice (already taken off gross)</label>
     <div class="frow">${n('studentLoan', 'Student loan')}${n('other', 'Other deductions')}</div>
     <div class="frow">${F('Basic salary <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="basic" type="number" step="0.01" inputmode="decimal" value="${esc(s.basic ?? '')}" placeholder="for pay-rise tracking">`)}${F('Overtime <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="overtime" type="number" step="0.01" inputmode="decimal" value="${esc(s.overtime ?? '')}">`)}</div>
+    <div class="frow">${F('Bonus <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="bonus" type="number" step="0.01" inputmode="decimal" value="${esc(s.bonus ?? '')}" placeholder="e.g. Sharing in Success">`)}<div></div></div>
     <div class="frow">${F('Employer pension <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="employerPension" type="number" step="0.01" inputmode="decimal" value="${esc(s.employerPension ?? '')}" placeholder="paid on top, not deducted">`)}<div></div></div>
     <div class="frow">${n('net', 'Net pay')}${F('Note', `<input name="note" value="${esc(s.note || '')}" placeholder="e.g. overtime, bonus">`)}</div>
     <div class="card" id="recon" style="padding:12px 14px;margin-bottom:12px"></div>
     <label class="toggle"><input type="checkbox" name="link" ${linked ? 'checked' : ''}> Use net pay as that month’s <b>verified</b> salary</label>
     <div class="sheet-actions">${ex ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">${ex ? 'Save' : 'Confirm & save'}</button></div>`,
   (el) => {
-    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])), basic: val('basic') === '' ? null : +val('basic'), overtime: val('overtime') === '' ? null : +val('overtime'), employerPension: val('employerPension') === '' ? null : +val('employerPension') });
+    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])), basic: val('basic') === '' ? null : +val('basic'), overtime: val('overtime') === '' ? null : +val('overtime'), employerPension: val('employerPension') === '' ? null : +val('employerPension'), bonus: val('bonus') === '' ? null : +val('bonus') });
     const recon = () => {
       const r = read(), exp = r.gross - r.tax - r.ni - (r.pensionSacrifice ? 0 : r.pension) - r.studentLoan - r.other, d = r.net - exp;
       const k = r.payDate ? Core.keyForDate(D, r.payDate) : null;
@@ -1314,6 +1339,7 @@ document.addEventListener('click', async (e) => {
     case 'add-debt': editDebt(); break;
     case 'sv-edit': editAccount(el.dataset.id); break;
     case 'whatif': whatIf(el.dataset.id); break;
+    case 'mark-bonus': case 'unmark-bonus': { const s = (D.payslips || []).find(x => x.id === el.dataset.id); if (!s) break; const r = Core.payBreakdown(D).months.find(m => m.id === s.id); if (a === 'mark-bonus') s.bonus = Math.round(((+s.bonus || 0) + r.extra) * 100) / 100; else s.bonus = null; commit(); break; }
     case 'solar-edit': solarEdit(); break;
     case 'solar-month': solarMonth(); break;
     case 'retire-edit': retireEdit(); break;

@@ -92,3 +92,20 @@ test('solar saving from bills counts the battery: house use at the standard rate
   const m = C.solarSummary(D).months[0];
   assert.strictEqual(m.method, 'bills'); assert.strictEqual(m.without_system, 159.5); assert.strictEqual(m.actual_cost, 40.76); assert.strictEqual(m.saving, 118.74);
 });
+
+test('pay breakdown: overtime, bonus and other extra pay from payslips', () => {
+  const D = { payslips: [
+    { id: 'a', payDate: '2026-06-23', gross: 5078.46, pension: 169.6, pensionSacrifice: true, basic: 3392.08, overtime: 985 },
+    { id: 'b', payDate: '2026-05-23', gross: 3728.8, pension: 169.6, pensionSacrifice: true, basic: 3392.08, overtime: 443.4 },
+    { id: 'c', payDate: '2026-07-23', gross: 3500, pension: 169.6, pensionSacrifice: true, basic: 3392.08, overtime: null, bonus: 277.52 },
+  ] };
+  const P = C.payBreakdown(D);
+  const jun = P.months.find(m => m.id === 'a');
+  assert.strictEqual(jun.extra, 870.98); // Sharing in Success-style extra pay
+  assert.strictEqual(P.months.find(m => m.id === 'b').extra, 62.92); // a small monthly allowance
+  assert.strictEqual(P.months.find(m => m.id === 'c').bonus, 277.52);
+  const y = P.years[0];
+  assert.strictEqual(y.overtime, 1428.4); assert.strictEqual(y.overtime_months, 2);
+  assert.ok(y.overtime_net > 1428.4 * 0.5 && y.overtime_net < 1428.4 * 0.75);
+  assert.deepStrictEqual(P.extras.map(e => e.id), ['a', 'c']);
+});
