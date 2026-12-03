@@ -208,7 +208,7 @@ function vOverview() {
   const catList = Object.entries(cats).sort((a, b) => b[1] - a[1]), catMax = catList[0]?.[1] || 1;
   const debtNow = sum(D.debts.map(d => debtStats(d).now)), debtEnd = sum(D.debts.map(d => debtStats(d).endOf(year)));
   return `
-  <div class="head"><div><h1>${year} overview</h1><div class="sub">${ks.length} pay periods planned</div></div>${yearSeg()}</div>
+  <div class="head"><div><h1>The <span class="yr">${year}</span> plan</h1><div class="sub">${ks.length} pay periods planned</div></div>${yearSeg()}</div>
   <div class="grid g3">
     <div class="card stat hero"><div class="label">Left over this year</div><div class="value ${left >= 0 ? 'pos' : 'neg'} num">${money(left)}</div><div class="hint">${money(ks.length ? left / ks.length : 0)} a month on average</div></div>
     <div class="card stat"><div class="label">Money in</div><div class="value num">${money(inc)}</div><div class="hint">${(() => { const sal = ks.flatMap(k => D.periods[k].items.filter(i => i.payee === 'SALARY' && i.kind === 'in')); return `${sal.filter(i => i.verified).length} of ${sal.length} salaries verified`; })()}</div></div>
@@ -234,13 +234,13 @@ function barChart(T) {
   const step = Math.pow(10, Math.floor(Math.log10(max))) / 2, ymax = Math.ceil(max / step) * step;
   const y = (v) => top + (H - top - B) * (1 - v / ymax), gw = (W - L) / n, bw = Math.min(22, gw / 3.2);
   let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Income and outgoings per month">`;
-  for (let v = 0; v <= ymax + 0.1; v += ymax / 4) s += `<line class="grid" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? '£' + (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'k' : '£' + v}</text>`;
+  for (let v = 0; v <= ymax + 0.1; v += ymax / 4) s += `<line class="grid" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? '£' + (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'k' : '£' + v}</text>`;
   T.forEach((t, i) => {
     const cx = L + gw * i + gw / 2;
     s += `<rect class="bin" x="${cx - bw - 1.5}" y="${y(t.inc)}" width="${bw}" height="${y(0) - y(t.inc)}" rx="4"/>`;
     s += `<rect class="bout" x="${cx + 1.5}" y="${y(t.out)}" width="${bw}" height="${y(0) - y(t.out)}" rx="4"/>`;
-    s += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${narrow ? keyLabel(t.k)[0] : keyLabel(t.k)}</text>`;
-    if (!narrow) s += `<text x="${cx}" y="${y(Math.max(t.inc, t.out)) - 5}" text-anchor="middle" style="font-weight:650;fill:${t.left >= 0 ? 'var(--in)' : 'var(--out)'}">${money(Math.round(t.left))}</text>`;
+    s += `<text class="ax" x="${cx}" y="${H - 8}" text-anchor="middle">${narrow ? keyLabel(t.k)[0] : keyLabel(t.k)}</text>`;
+    if (!narrow) s += `<text x="${cx}" y="${y(Math.max(t.inc, t.out)) - 5}" text-anchor="middle" style="fill:${t.left >= 0 ? 'var(--in)' : 'var(--out)'}">${money(Math.round(t.left))}</text>`;
     s += `<rect class="hot" data-act="goto" data-k="${t.k}" x="${L + gw * i}" y="0" width="${gw}" height="${H}"><title>${keyLabel(t.k, true)}: in ${money(t.inc)}, out ${money(t.out)}, left ${money(t.left)}</title></rect>`;
   });
   return s + '</svg>';
@@ -251,8 +251,9 @@ function itemRow(i, k) {
   const badge = i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
   return `<div class="item ${i.paid ? 'paid' : ''}" data-act="edit-item" data-k="${k}" data-id="${i.id}">
     ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))} ${badge}</div><div class="desc">${desc}</div></div>
+    ${i.paid ? `<span class="stamp ${i.kind === 'in' ? 'in' : ''}">${i.kind === 'in' ? 'Received' : 'Paid'}</span>` : ''}
     <div class="amt num ${i.kind === 'in' ? 'pos' : ''}">${i.kind === 'in' ? '+' : ''}${money(i.amount)}</div>
-    <button class="check ${i.paid ? 'on' : ''}" data-act="toggle-paid" data-k="${k}" data-id="${i.id}" aria-label="${i.kind === 'in' ? 'Received' : 'Paid'}"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+    <button class="check ${i.paid ? 'on' : ''}" data-act="toggle-paid" data-k="${k}" data-id="${i.id}" aria-label="${i.kind === 'in' ? 'Received' : 'Paid'}"><svg viewBox="0 0 24 24"><path d="M4 13.5c2 1.2 3.6 3 4.8 5.2C11.5 12 15.2 7 21 3"/></svg></button>
   </div>`;
 }
 
@@ -347,12 +348,22 @@ function spark(pts) {
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="a" d="${line}L${W} ${H}L0 ${H}Z"/><path class="l" d="${line}" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
-// ---- pay
+// ---- pay: history, payslips, calculator
+let payTab = null, slipYear = null;
+const monthYear = (d) => `${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`;
+const uploadButtons = () => `<label class="btn primary">⇪ Upload payslips<input type="file" id="slip-file" accept="application/pdf,.pdf" multiple hidden></label><label class="btn">Import CSV<input type="file" id="slip-csv" accept=".csv,text/csv,text/plain" hidden></label><button class="btn" data-act="add-slip">Enter manually</button>`;
 function vPay() {
+  const tab = payTab || 'history';
+  const tabs = [['history', 'History'], ['slips', 'Payslips'], ['calc', 'Calculator']];
+  return `<div class="head"><div><h1>Pay</h1><div class="sub">${tab === 'history' ? 'How your pay has changed, from your payslips' : tab === 'slips' ? 'Every payslip, by tax year (6 April – 5 April)' : 'Take-home calculator'}</div></div>
+    <div class="seg">${tabs.map(([k, l]) => `<button data-act="pay-tab" data-t="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    ${tab === 'history' ? vHistory() : tab === 'slips' ? vPayslips() : vCalc()}`;
+}
+function vCalc() {
   const p = D.pay, R = p.rates;
   const num = (n, l, v, help = '', step = 'any') => `<div class="field"><label>${l}</label><input type="number" inputmode="decimal" step="${step}" name="${n}" value="${esc(v)}">${help ? `<div class="help">${help}</div>` : ''}</div>`;
   return `
-  <div class="head"><div><h1>Take-home pay</h1><div class="sub">UK PAYE estimate (England, Wales & NI bands). Rates editable below.</div></div></div>
+  <p class="sub" style="margin:-6px 0 16px">An estimate of UK take-home pay (England, Wales & NI tax bands). The rates are editable below.</p>
   <div class="grid g2">
     <div class="card" id="payform">
       <div class="frow">${num('salary', 'Annual salary', p.salary)}${num('benefits', 'Taxable benefits (P11D)', p.benefits, 'Taxed but not paid as cash')}</div>
@@ -368,30 +379,75 @@ function vPay() {
       </div></details>
     </div>
     <div class="card" id="payout"></div>
-  </div>
-  ${vPayslips()}`;
+  </div>`;
 }
-let slipYear = null;
+
+function vHistory() {
+  const H = Core.earningsHistory(D);
+  if (!H) return `<div class="card taped" style="margin-top:14px;text-align:center"><div class="empty">No payslips yet.<br>Upload your old payslips — select them all at once — or import a spreadsheet to see how your pay has changed over the years.</div>
+    <div class="row-btns" style="justify-content:center">${uploadButtons()}</div>
+    <p class="sub" style="margin-top:14px">CSV columns: <b>date, gross, tax, ni, pension, net</b> — optional <b>basic, overtime, bonus, student_loan, tax_code</b>.</p></div>`;
+  const T = H.totals, rises = [...H.rises].reverse();
+  const yrRows = H.years.map(y => `<tr><td><b>${y.tax_year}</b>${y.complete ? '' : ' <span class="badge" title="Fewer than 12 payslips">part</span>'}</td><td>${y.payslips}</td><td>${money(y.gross)}</td><td>${money(y.tax)}</td><td>${money(y.ni)}</td><td>${money(y.pension)}</td><td class="pos"><b>${money(y.net)}</b></td><td>${money(y.avg_net_month)}</td>
+    <td>${y.gross_change_pct == null ? '<span class="sub">—</span>' : `<span class="${y.gross_change_pct >= 0 ? 'pos' : 'neg'}">${y.gross_change_pct >= 0 ? '+' : ''}${y.gross_change_pct}%</span>`}</td></tr>`).join('');
+  return `
+  <div class="grid g4">
+    <div class="card stat hero"><div class="label">Basic salary now</div><div class="value num">${H.basic_now ? money(Math.round(H.basic_now.yearly)) : money(Math.round(H.years[H.years.length - 1].avg_gross_month * 12))}</div><div class="hint">${H.basic_now ? `a year · since ${monthYear(H.basic_now.since)}` : 'a year (from average gross)'}</div></div>
+    <div class="card stat"><div class="label">Pay growth</div><div class="value num ${H.basic_growth_pct >= 0 ? 'pos' : 'neg'}">${H.basic_growth_pct == null ? '—' : (H.basic_growth_pct >= 0 ? '+' : '') + H.basic_growth_pct + '%'}</div><div class="hint">${H.basic_start ? `since ${monthYear(H.basic_start.date)}${H.basic_growth_per_year_pct != null ? ` · ${H.basic_growth_per_year_pct}% a year` : ''}` : 'needs basic salary on payslips'}</div></div>
+    <div class="card stat"><div class="label">Earned (gross)</div><div class="value num">${money(Math.round(T.gross))}</div><div class="hint">${H.payslips} payslips · ${monthYear(H.from)} – ${monthYear(H.to)}</div></div>
+    <div class="card stat"><div class="label">Taken home</div><div class="value num pos">${money(Math.round(T.net))}</div><div class="hint">tax & NI ${money(Math.round(T.tax + T.ni))} · pension ${money(Math.round(T.pension))}</div></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <div class="head" style="margin-bottom:6px;align-items:center"><b class="note-hand" style="font-size:22px">Month by month</b><div class="legend"><span><i style="background:var(--ink)"></i>Gross</span><span><i style="background:var(--in)"></i>Take-home</span>${H.basic_now ? '<span><i style="background:var(--accent)"></i>Basic salary</span>' : ''}</div></div>
+    ${historyChart(H)}
+  </div>
+  <h2>Tax years</h2><div class="card" style="overflow-x:auto;padding:10px 16px"><table class="ptable"><tr><th>Year</th><th>Slips</th><th>Gross</th><th>Tax</th><th>NI</th><th>Pension</th><th>Net</th><th>Net / month</th><th>Gross change</th></tr>${yrRows}</table></div>
+  <h2>Pay rises</h2><div class="card">${rises.length ? `<ul class="timeline">${rises.map(r => `<li class="${r.change < 0 ? 'down' : ''}"><div class="when">${monthYear(r.date)}</div>
+      <div class="what">${r.change >= 0 ? '+' : '−'}${money(Math.abs(r.change), { pence: true })} a month <span class="${r.change >= 0 ? 'pos' : 'neg'}">(${r.pct >= 0 ? '+' : ''}${r.pct}%)</span></div>
+      <div class="sub">${money(Math.round(r.yearly_from))} → ${money(Math.round(r.yearly_to))} a year</div></li>`).join('')}</ul>`
+      : `<div class="empty" style="padding:14px">${H.basic_now ? 'No changes to your basic salary yet' : 'Pay rises are spotted from the basic salary line on your payslips'}</div>`}</div>
+  <h2>Add more</h2><div class="row-btns">${uploadButtons()}</div>`;
+}
+function historyChart(H) {
+  const pts = H.months, narrow = window.innerWidth < 600;
+  const W = narrow ? 420 : 940, Hh = narrow ? 240 : 290, L = narrow ? 40 : 54, R = 12, T = 16, B = 26;
+  const t = (d) => parse(d).getTime(), t0 = t(pts[0].date), t1 = Math.max(t(pts[pts.length - 1].date), t0 + 864e5);
+  const max = Math.max(...pts.map(p => Math.max(p.gross, p.basic || 0)));
+  const step = Math.pow(10, Math.floor(Math.log10(max))) / 2, ymax = Math.ceil(max * 1.05 / step) * step;
+  const X = (d) => L + (W - L - R) * (t(d) - t0) / (t1 - t0), Y = (v) => T + (Hh - T - B) * (1 - v / ymax);
+  const path = (arr, k) => arr.map((p, i) => `${i ? 'L' : 'M'}${X(p.date).toFixed(1)} ${Y(p[k]).toFixed(1)}`).join('');
+  const stepPath = (arr) => arr.map((p, i) => i ? `H${X(p.date).toFixed(1)}V${Y(p.basic).toFixed(1)}` : `M${X(p.date).toFixed(1)} ${Y(p.basic).toFixed(1)}`).join('') + (arr.length ? `H${X(pts[pts.length - 1].date).toFixed(1)}` : '');
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Gross and take-home pay over time">`;
+  for (let v = 0; v <= ymax + 1; v += ymax / 4) s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${L - 7}" y="${Y(v) + 4}" text-anchor="end">£${v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'k' : v}</text>`;
+  const y0 = +pts[0].date.slice(0, 4), y1 = +pts[pts.length - 1].date.slice(0, 4);
+  for (let y = y0; y <= y1 + 1; y++) { const d = `${y}-01-01`; if (t(d) < t0 || t(d) > t1) continue; s += `<line class="grid" x1="${X(d)}" x2="${X(d)}" y1="${T}" y2="${Hh - B}" style="stroke-dasharray:3 4"/><text class="ax" x="${X(d) + 4}" y="${Hh - 8}">${y}</text>`; }
+  if (pts.length > 1) {
+    s += `<path class="area" d="${path(pts, 'net')}V${Y(0)}H${X(pts[0].date)}Z"/>`;
+    s += `<path class="ln gross" d="${path(pts, 'gross')}"/><path class="ln net" d="${path(pts, 'net')}"/>`;
+    const b = pts.filter(p => p.basic > 0); if (b.length > 1) s += `<path class="ln basic" d="${stepPath(b)}"/>`;
+  }
+  for (const r of H.rises) s += `<circle class="rise" cx="${X(r.date)}" cy="${Y(r.to)}" r="4"/>${narrow ? '' : `<text x="${X(r.date)}" y="${Y(r.to) - 9}" text-anchor="middle" style="fill:${r.change >= 0 ? 'var(--in)' : 'var(--out)'}">${r.pct >= 0 ? '+' : ''}${r.pct}%</text>`}`;
+  for (const p of pts) s += `<circle class="pt" cx="${X(p.date)}" cy="${Y(p.gross)}" r="${narrow ? 4 : 5}"><title>${fmtDate(p.date, false)} ${p.date.slice(0, 4)} — gross ${money(p.gross, { pence: true })}, take-home ${money(p.net, { pence: true })}${p.basic ? `, basic ${money(p.basic, { pence: true })}` : ''}${p.overtime ? `, overtime ${money(p.overtime, { pence: true })}` : ''}</title></circle>`;
+  return s + '</svg>';
+}
 function vPayslips() {
   const slips = D.payslips || [];
   const yrs = [...new Set([...slips.map(s => Core.taxYearOf(s.payDate)), Core.taxYearOf(today())])].sort();
   if (!yrs.includes(slipYear)) slipYear = slips.length ? Core.taxYearOf([...slips].sort((a, b) => b.payDate.localeCompare(a.payDate))[0].payDate) : Core.taxYearOf(today());
   const Y = Core.payslipYear(D, slipYear), T = Y.totals, V = Y.vs_estimate;
-  const cmp = (v, good) => v == null ? '' : `<div class="hint ${Math.abs(v) < 1 ? '' : (v > 0) === good ? 'pos' : 'neg'}">${Math.abs(v) < 1 ? 'Matches the estimate' : `${money(Math.abs(v), { pence: true })} ${v > 0 ? 'more' : 'less'} than estimated`}</div>`;
+  const cmp = (v, good) => v == null ? '' : `<div class="hint ${Math.abs(v) < 1 ? '' : (v > 0) === good ? 'pos' : 'neg'}">${Math.abs(v) < 1 ? 'matches the estimate' : `${money(Math.abs(v), { pence: true })} ${v > 0 ? 'more' : 'less'} than estimated`}</div>`;
   const rows = Y.slips.map(sl => `<tr class="slip-row" data-act="edit-slip" data-id="${sl.id}">
       <td>${fmtDate(sl.payDate, false)} ${sl.payDate.slice(0, 4)}${sl.file ? ' <span class="badge">PDF</span>' : ''}${Math.abs(sl.difference || 0) > 0.009 ? ' <span class="badge warn" title="Figures don’t add up">!</span>' : ''}</td>
-      <td>${money(sl.gross, { pence: true })}</td><td>${money(sl.tax, { pence: true })}</td><td>${money(sl.ni, { pence: true })}</td><td>${money(sl.pension, { pence: true })}</td><td class="pos"><b>${money(sl.net, { pence: true })}</b></td></tr>`).join('');
+      <td>${money(sl.gross, { pence: true })}</td><td>${sl.basic ? money(sl.basic, { pence: true }) : '<span class="sub">—</span>'}</td><td>${money(sl.tax, { pence: true })}</td><td>${money(sl.ni, { pence: true })}</td><td>${money(sl.pension, { pence: true })}</td><td class="pos"><b>${money(sl.net, { pence: true })}</b></td></tr>`).join('');
   return `
-  <div class="head" style="margin-top:30px"><div><h1 style="font-size:22px">Payslips</h1><div class="sub">Upload a payslip PDF and it replaces that month’s estimated salary with the real figure.</div></div>
-    <div class="row-btns"><div class="seg">${yrs.map(y => `<button data-act="slip-year" data-y="${y}" class="${y === slipYear ? 'on' : ''}">${Core.taxYearLabel(y)}</button>`).join('')}</div>
-    <label class="btn primary">⇪ Upload payslip<input type="file" id="slip-file" accept="application/pdf,.pdf" hidden></label><button class="btn" data-act="add-slip">Enter manually</button></div></div>
+  <div class="head" style="align-items:center"><div class="seg">${yrs.map(y => `<button data-act="slip-year" data-y="${y}" class="${y === slipYear ? 'on' : ''}">${Core.taxYearLabel(y)}</button>`).join('')}</div><div class="row-btns">${uploadButtons()}</div></div>
   <div class="grid g3">
     <div class="card stat"><div class="label">Gross ${Core.taxYearLabel(slipYear)}</div><div class="value num">${money(T.gross)}</div><div class="hint">${Y.slips.length} payslip${Y.slips.length === 1 ? '' : 's'}</div></div>
     <div class="card stat"><div class="label">Tax + NI paid</div><div class="value num">${money(T.tax + T.ni)}</div>${V ? cmp(V.tax_paid_vs_estimate + V.ni_paid_vs_estimate, false) : ''}</div>
     <div class="card stat hero"><div class="label">Take-home received</div><div class="value num pos">${money(T.net)}</div>${V ? cmp(V.net_vs_estimate, true) : ''}</div>
   </div>
-  <div class="card" style="margin-top:14px;overflow-x:auto">${Y.slips.length ? `<table class="ptable"><tr><th>Paid</th><th>Gross</th><th>Tax</th><th>NI</th><th>Pension</th><th>Net</th></tr>${rows}
-    <tr class="total"><td>Total</td><td>${money(T.gross, { pence: true })}</td><td>${money(T.tax, { pence: true })}</td><td>${money(T.ni, { pence: true })}</td><td>${money(T.pension, { pence: true })}</td><td class="pos">${money(T.net, { pence: true })}</td></tr></table>`
+  <div class="card" style="margin-top:16px;overflow-x:auto">${Y.slips.length ? `<table class="ptable"><tr><th>Paid</th><th>Gross</th><th>Basic</th><th>Tax</th><th>NI</th><th>Pension</th><th>Net</th></tr>${rows}
+    <tr class="total"><td>Total</td><td>${money(T.gross, { pence: true })}</td><td></td><td>${money(T.tax, { pence: true })}</td><td>${money(T.ni, { pence: true })}</td><td>${money(T.pension, { pence: true })}</td><td class="pos">${money(T.net, { pence: true })}</td></tr></table>`
     : '<div class="empty">No payslips for this tax year yet.</div>'}</div>`;
 }
 function payLive() {
@@ -436,7 +492,7 @@ function vSettings() {
 // ---------------------------------------------------------------- sheets (edit dialogs)
 const wrap = $('#sheet-wrap'), sheet = $('#sheet');
 function openSheet(html, mount) { sheet.innerHTML = html; wrap.hidden = false; mount?.(sheet); setTimeout(() => sheet.querySelector('input:not([type=checkbox]),select')?.focus({ preventScroll: true }), 50); }
-function closeSheet() { wrap.hidden = true; sheet.innerHTML = ''; }
+function closeSheet() { wrap.hidden = true; sheet.innerHTML = ''; sheet.className = ''; if (batch) batch.cancelled = true; batch = null; }
 wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) closeSheet(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wrap.hidden) closeSheet(); });
 const F = (label, input, help = '') => `<div class="field"><label>${label}</label>${input}${help ? `<div class="help">${help}</div>` : ''}</div>`;
@@ -601,12 +657,13 @@ function editSlip(id, prefill, file) {
     <div class="frow">${n('ni', 'National Insurance')}${n('pension', 'Pension (you)')}</div>
     <label class="toggle"><input type="checkbox" name="pensionSacrifice" ${s.pensionSacrifice ? 'checked' : ''}> Pension is salary sacrifice (already taken off gross)</label>
     <div class="frow">${n('studentLoan', 'Student loan')}${n('other', 'Other deductions')}</div>
+    <div class="frow">${F('Basic salary <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="basic" type="number" step="0.01" inputmode="decimal" value="${esc(s.basic ?? '')}" placeholder="for pay-rise tracking">`)}${F('Overtime <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="overtime" type="number" step="0.01" inputmode="decimal" value="${esc(s.overtime ?? '')}">`)}</div>
     <div class="frow">${n('net', 'Net pay')}${F('Note', `<input name="note" value="${esc(s.note || '')}" placeholder="e.g. overtime, bonus">`)}</div>
     <div class="card" id="recon" style="padding:12px 14px;margin-bottom:12px"></div>
     <label class="toggle"><input type="checkbox" name="link" ${linked ? 'checked' : ''}> Use net pay as that month’s <b>verified</b> salary</label>
     <div class="sheet-actions">${ex ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">${ex ? 'Save' : 'Confirm & save'}</button></div>`,
   (el) => {
-    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])) });
+    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])), basic: val('basic') === '' ? null : +val('basic'), overtime: val('overtime') === '' ? null : +val('overtime') });
     const recon = () => {
       const r = read(), exp = r.gross - r.tax - r.ni - (r.pensionSacrifice ? 0 : r.pension) - r.studentLoan - r.other, d = r.net - exp;
       const k = r.payDate ? Core.keyForDate(D, r.payDate) : null;
@@ -654,6 +711,77 @@ async function uploadSlip(file) {
   try { parsed = Core.parsePayslip(await pdfLines(new Uint8Array(await file.arrayBuffer())), D.pay.pensionType === 'sacrifice'); }
   catch (e) { console.warn(e); toast('Couldn’t read text from that PDF — enter the figures by hand'); }
   editSlip(null, parsed, file);
+}
+
+// ---- bulk import (many PDFs, or a CSV)
+let batch = null;
+function classifyRow(r) {
+  if (!r.f || !r.f.payDate || !r.f.net) { r.status = 'bad'; r.inc = false; return; }
+  const s = Core.normaliseSlip(r.f); r.diff = s.difference;
+  const same = (x) => x.payDate === r.f.payDate && Math.abs(x.net - r.f.net) < 0.01;
+  const i = batch.rows.indexOf(r);
+  if ((D.payslips || []).some(same) || batch.rows.slice(0, i).some(o => o.f && o.status !== 'bad' && same(o.f))) { r.status = 'dup'; r.inc = false; return; }
+  r.status = Math.abs(s.difference) < 0.01 && r.f.gross ? 'ok' : 'check'; r.inc = true;
+}
+function renderBatch() {
+  const b = batch, el = $('#batch-body'); if (!b || !el) return;
+  const done = b.rows.filter(r => r.status !== 'wait').length, inc = b.rows.filter(r => r.inc);
+  const count = (st) => b.rows.filter(r => r.status === st).length;
+  const label = { wait: '<span class="sub">reading…</span>', ok: '<span class="badge ok">adds up</span>', check: (r) => `<span class="badge warn" title="Gross minus deductions doesn’t equal net">off by ${money(Math.abs(r.diff), { pence: true })}</span>`, bad: '<span class="badge warn">couldn’t read</span>', dup: '<span class="badge">already saved</span>' };
+  el.innerHTML = `${b.reading ? `<div class="progress"><i style="width:${done / b.rows.length * 100}%"></i></div><p class="sub">Reading ${done} of ${b.rows.length}…</p>` : `<p class="sub">${count('ok')} add up · ${count('check')} to check later · ${count('dup')} already saved · ${count('bad')} unreadable${count('bad') ? ' (scanned PDFs have no text — add those by hand)' : ''}</p>`}
+    <div style="overflow-x:auto;max-height:52vh;border:1px solid var(--rule);border-radius:6px"><table class="ptable" style="font-size:13.5px"><tr><th></th><th>${b.kind === 'csv' ? 'Row' : 'File'}</th><th>Paid</th><th>Gross</th><th>Basic</th><th>Tax</th><th>NI</th><th>Pension</th><th>Net</th><th></th></tr>
+    ${[...b.rows].sort((x, y) => (x.f?.payDate || 'z').localeCompare(y.f?.payDate || 'z')).map(r => { const f = r.f || {}, i = b.rows.indexOf(r); return `<tr>
+      <td><input type="checkbox" data-row="${i}" ${r.inc ? 'checked' : ''} ${r.status === 'bad' || r.status === 'wait' ? 'disabled' : ''}></td>
+      <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis" title="${esc(r.name)}">${esc(r.name)}</td><td>${f.payDate ? fmtDate(f.payDate, false) + ' ' + f.payDate.slice(0, 4) : '—'}</td>
+      <td>${f.gross ? money(f.gross, { pence: true }) : '—'}</td><td>${f.basic ? money(f.basic, { pence: true }) : '—'}</td><td>${f.tax != null ? money(f.tax, { pence: true }) : '—'}</td><td>${f.ni != null ? money(f.ni, { pence: true }) : '—'}</td><td>${f.pension != null ? money(f.pension, { pence: true }) : '—'}</td>
+      <td><b>${f.net ? money(f.net, { pence: true }) : '—'}</b></td><td>${typeof label[r.status] === 'function' ? label[r.status](r) : label[r.status]}</td></tr>`; }).join('')}</table></div>`;
+  const btn = $('#batch-save'); if (btn && !b.saving) { btn.disabled = b.reading || !inc.length; btn.textContent = `Save ${inc.length} payslip${inc.length === 1 ? '' : 's'}`; }
+}
+function openBatch(kind, rows) {
+  batch = { kind, rows, reading: kind === 'pdf', saving: false };
+  openSheet(`<h3>Import payslips</h3><p class="sub" style="margin-top:-8px">Ticked rows are saved. Rows that don’t add up are still saved — you can open them from the Payslips list to fix later.</p><div id="batch-body"></div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" id="batch-save" data-s="save" disabled>Save</button></div>`, (el) => {
+    sheet.classList.add('wide');
+    el.onchange = (e) => { const i = e.target.dataset.row; if (i != null) { batch.rows[+i].inc = e.target.checked; renderBatch(); } };
+    el.onclick = async (e) => {
+      const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+      if (a === 'cancel') { batch.cancelled = true; batch = null; return closeSheet(); }
+      const todo = batch.rows.filter(r => r.inc), btn = $('#batch-save'); batch.saving = true; btn.disabled = true;
+      D.payslips = D.payslips || []; let n = 0, linked = 0;
+      for (const r of todo) {
+        btn.textContent = `Saving ${++n} of ${todo.length}…`;
+        const id = uid().replace(/[^a-z0-9]/g, '').padEnd(10, '0');
+        let file = false;
+        if (r.file) { try { const up = await fetch(`/api/payslips/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: r.file }); file = up.ok; } catch {} }
+        const slip = Core.normaliseSlip({ ...r.f, id, file, source: batch.kind });
+        D.payslips.push(slip);
+        if (Core.applyPayslip(D, slip).linked) linked++;
+      }
+      batch = null; closeSheet(); payTab = 'history'; commit();
+      toast(`Saved ${todo.length} payslips${linked ? ` · ${linked} planner month${linked > 1 ? 's' : ''} verified` : ''}`);
+    };
+  });
+  renderBatch();
+}
+async function importPdfs(files) {
+  files = files.filter(f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
+  if (!files.length) return toast('Choose PDF files');
+  if (files.length === 1) return uploadSlip(files[0]);
+  openBatch('pdf', files.map(f => ({ file: f, name: f.name, status: 'wait', inc: false })));
+  const b = batch;
+  for (const r of b.rows) {
+    if (b.cancelled) return;
+    try { r.f = r.file.size > 10e6 ? null : Core.parsePayslip(await pdfLines(new Uint8Array(await r.file.arrayBuffer())), D.pay.pensionType === 'sacrifice').fields; } catch { r.f = null; }
+    classifyRow(r); renderBatch();
+  }
+  b.reading = false; renderBatch();
+}
+async function importCsv(file) {
+  try {
+    const list = Core.payslipsFromCsv(await file.text());
+    openBatch('csv', list.map(f => ({ name: `Row ${f.row}`, f: { ...f, pensionSacrifice: Core.guessSacrifice(f, D.pay.pensionType === 'sacrifice') }, status: 'wait' })));
+    batch.rows.forEach(classifyRow); renderBatch();
+  } catch (e) { toast(e.message); }
 }
 
 // ---------------------------------------------------------------- exports
@@ -705,6 +833,7 @@ document.addEventListener('click', async (e) => {
     case 'edit-debt': editDebt(el.dataset.id); break;
     case 'add-debt': editDebt(); break;
     case 'slip-year': slipYear = +el.dataset.y; render(); break;
+    case 'pay-tab': payTab = el.dataset.t; render(); break;
     case 'add-slip': editSlip(); break;
     case 'edit-slip': editSlip(el.dataset.id); break;
     case 'use-pay': {
@@ -726,7 +855,8 @@ main.addEventListener('input', (e) => {
   if (e.target.id === 'set-payday') { const v = Math.max(1, Math.min(31, +e.target.value || 23)); D.settings.payday = v; dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); }
 });
 main.addEventListener('change', async (e) => {
-  if (e.target.id === 'slip-file') { const f = e.target.files[0]; e.target.value = ''; return uploadSlip(f); }
+  if (e.target.id === 'slip-file') { const fs = [...e.target.files]; e.target.value = ''; return importPdfs(fs); }
+  if (e.target.id === 'slip-csv') { const f = e.target.files[0]; e.target.value = ''; return f && importCsv(f); }
   if (e.target.id !== 'import' || !e.target.files[0]) return;
   try {
     const j = JSON.parse(await e.target.files[0].text()), data = j.data && j.rev ? j.data : j;
@@ -742,7 +872,7 @@ function applyTheme() { const t = D?.settings?.theme || 'auto'; if (t === 'auto'
 function showLogin() {
   $('#nav').hidden = true; document.body.classList.add('locked');
   main.innerHTML = `<div class="login"><form class="card" id="login" autocomplete="on">
-    <img src="/icon.svg" alt=""><h1>Budget Planner</h1><p class="sub">Enter your password to continue</p>
+    <div class="plate"><img src="/icon.svg" alt=""><h1>Budget Planner</h1><div class="hand">household accounts</div></div>
     <input type="password" name="pw" placeholder="Password" autocomplete="current-password" aria-label="Password" required autofocus>
     <button class="btn primary">Unlock</button><p class="lerr" id="lerr" role="alert"></p></form></div>`;
   const f = $('#login');

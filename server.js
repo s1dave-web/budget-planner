@@ -278,6 +278,18 @@ async function handle(req, res) {
     return send(res, 404, { error: 'not found' });
   }
 
+  // self-hosted fonts (from the @fontsource packages)
+  const fm = p.match(/^\/fonts\/(fraunces|figtree|caveat)\/([\w.\-\/]+\.(css|woff2))$/);
+  if (fm) {
+    const pkg = { fraunces: '@fontsource-variable/fraunces', figtree: '@fontsource-variable/figtree', caveat: '@fontsource/caveat' }[fm[1]];
+    const base = path.join(__dirname, 'node_modules', pkg), file = path.normalize(path.join(base, fm[2]));
+    if (!file.startsWith(base + path.sep)) return send(res, 403, 'forbidden');
+    const buf = await fsp.readFile(file).catch(() => null);
+    if (!buf) return send(res, 404, 'not found');
+    res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': fm[3] === 'css' ? 'text/css; charset=utf-8' : 'font/woff2', 'Cache-Control': 'public, max-age=2592000' });
+    return res.end(buf);
+  }
+
   // shared logic + pdf.js for reading payslips in the browser
   const extra = { '/core.js': path.join(__dirname, 'lib', 'core.js'), '/vendor/pdf.min.mjs': path.join(PDFJS, 'pdf.min.mjs'), '/vendor/pdf.worker.min.mjs': path.join(PDFJS, 'pdf.worker.min.mjs') }[p];
   if (extra) {

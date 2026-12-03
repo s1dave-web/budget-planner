@@ -44,6 +44,12 @@ budget.example.com {
 - **Pay** is a UK PAYE take-home calculator (tax, NI, pension type, P11D benefits). The rates are editable for future tax years.
 - **Logos**: set a payee's *Logo* field to its website (e.g. `octopus.energy`). The server fetches the icon once and caches it in the data volume, so your phone never contacts a third party.
 
+## Pay history
+
+**Pay → History** shows how your pay has changed: basic salary now, growth since your first payslip (and per year), every pay rise (spotted from the basic salary line), a month-by-month chart of gross, take-home and basic, and totals per tax year.
+
+To load past years, **Upload payslips** and select all the PDFs at once. They're read one by one into a review table and saved together. Or use **Import CSV** with columns `date, gross, tax, ni, pension, net` (optional: `basic, overtime, bonus, student_loan, tax_code`). Duplicates are skipped.
+
 ## Payslips: estimated vs verified
 
 Salary payments start out **Estimated** (amber badge). On the **Pay** tab, use **Upload payslip** to add a PDF. It's read in your browser, the figures are filled in for you to check (with a live "adds up" check), and saving it:
@@ -68,6 +74,8 @@ That works on the web, desktop and mobile apps. Tools: summary, months, search, 
 
 **Claude Code / other clients:** set `MCP_TOKEN` and use a header, e.g.
 `claude mcp add --transport http budget https://your-domain/mcp --header "Authorization: Bearer <MCP_TOKEN>"`
+
+**If connecting fails** ("returned an error when connecting"), retry once, then check `docker logs budget-planner --tail 40`. Every connector request is logged with its result and the reason for any failure. No log lines at all for `/oauth/token` or `/mcp` means the requests never reached the app. That usually means Cloudflare's bot protection blocked Claude's servers: add a WAF rule that skips bot checks for paths starting `/oauth/`, `/mcp` and `/.well-known/`.
 
 ## Data & backups
 

@@ -10,6 +10,8 @@ test('column-style payslip (labels and values on separate lines)', () => {
     { payDate: fields.payDate, taxCode: fields.taxCode, gross: fields.gross, tax: fields.tax, ni: fields.ni, pension: fields.pension, net: fields.net, other: fields.other, pensionSacrifice: fields.pensionSacrifice },
     { payDate: '2026-11-23', taxCode: '1257L', gross: 3000, tax: 400, ni: 150, pension: 150, net: 2450, other: 0, pensionSacrifice: true });
   assert.ok(found >= 7);
+  assert.strictEqual(fields.basic, 2800);      // not the "Salary (Back Pay)" line
+  assert.strictEqual(fields.overtime, 102);
   assert.strictEqual(C.normaliseSlip(fields).difference, 0);
 });
 
@@ -39,4 +41,18 @@ test('pay periods: a payslip links to the salary in its period', () => {
   assert.strictEqual(r.month, '2027-01');                // paid before the Feb payday -> January period
   assert.strictEqual(D.periods['2027-01'].items[0].amount, 2450);
   assert.strictEqual(D.periods['2027-01'].items[0].verified, true);
+});
+
+test('CSV import and earnings history with pay rises', () => {
+  const csv = 'Pay date,Gross,Tax,NI,Pension,Net pay,Basic\n23/01/2025,3000,350,150,0,2500,3000\n"23/02/2025","£3,000.00",350,150,0,2500,3000\n23/04/2025,3100,370,158,0,2572,3100\n';
+  const list = C.payslipsFromCsv(csv);
+  assert.strictEqual(list.length, 3);
+  assert.deepStrictEqual([list[1].payDate, list[1].gross, list[1].basic], ['2025-02-23', 3000, 3000]);
+  const D = { pay: { rates: { basicLimit: 37700, higherLimit: 125140, basic: 20, higher: 40, additional: 45, taperFrom: 100000, niPT: 12570, niUEL: 50270, niMain: 8, niUpper: 2 } },
+    payslips: list.map((s, i) => C.normaliseSlip({ ...s, id: 'x' + i })) };
+  const H = C.earningsHistory(D);
+  assert.strictEqual(H.rises.length, 1);
+  assert.strictEqual(H.rises[0].pct, 3.33);
+  assert.deepStrictEqual(H.years.map(y => y.tax_year), ['2024/25', '2025/26']);
+  assert.strictEqual(H.basic_now.yearly, 37200);
 });
