@@ -36,13 +36,7 @@ const keyLabel = (k, long) => { const [y, m] = keyParts(k); return long ? `${MON
 const fmtDate = (s, withDay = true) => { const d = parse(s); return `${withDay ? DAYS[d.getDay()] + ' ' : ''}${d.getDate()} ${MONTHS[d.getMonth()]}`; };
 const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10] || 'th');
 
-function defaultPayday(k) {
-  const [y, m] = keyParts(k);
-  const d = new Date(y, m - 1, Math.min(+D.settings.payday || 23, daysIn(y, m)));
-  if (d.getDay() === 6) d.setDate(d.getDate() - 1);
-  if (d.getDay() === 0) d.setDate(d.getDate() - 2);
-  return iso(d);
-}
+const defaultPayday = (k) => Core.defaultPayday(D, k);
 const periodStart = (k) => D.periods[k]?.payday || defaultPayday(k);
 const periodEnd = (k) => { const d = parse(periodStart(nextKey(k))); d.setDate(d.getDate() - 1); return iso(d); };
 const keys = () => Object.keys(D.periods).sort();
@@ -475,7 +469,8 @@ function vSettings() {
   <div class="grid g2">
     <div class="card">
       <div class="field"><label>Theme</label><div class="seg">${['auto', 'light', 'dark'].map(t => `<button data-act="theme" data-t="${t}" class="${th === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
-      <div class="field"><label>Usual payday (day of month)</label><input type="number" min="1" max="31" id="set-payday" value="${esc(D.settings.payday)}"><div class="help">Used for new months. Weekend paydays move to the Friday before.</div></div>
+      <div class="field"><label>Usual payday (day of month)</label><input type="number" min="1" max="31" id="set-payday" value="${esc(D.settings.payday)}"><div class="help">Used for new months. On a weekend or bank holiday (England &amp; Wales) it moves to the working day before.</div></div>
+      <div class="field"><label>December payday <span style="text-transform:none;font-weight:500">(optional)</span></label><input type="number" min="1" max="31" id="set-decpay" value="${esc(D.settings.decemberPayday || '')}" placeholder="same as usual"><div class="help">If you’re paid early before Christmas, e.g. 18.</div></div>
     </div>
     <div class="card taped" style="grid-column:1/-1">
       <div class="head" style="margin-bottom:8px;align-items:center"><div><b style="font:600 20px var(--serif)">Reminders</b><div class="sub">Notifications on your phone for bills due, bills not yet ticked off, and payday.</div></div><div id="push-device" class="row-btns"></div></div>
@@ -919,6 +914,7 @@ main.addEventListener('input', (e) => {
     if (n.startsWith('r.')) D.pay.rates[n.slice(2)] = v; else D.pay[n] = v;
     payLive(); dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); setSync('Saving…');
   }
+  if (e.target.id === 'set-decpay') { const v = +e.target.value; if (v >= 1 && v <= 31) D.settings.decemberPayday = v; else delete D.settings.decemberPayday; dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); }
   if (e.target.id === 'set-payday') { const v = Math.max(1, Math.min(31, +e.target.value || 23)); D.settings.payday = v; dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); }
 });
 main.addEventListener('change', async (e) => {
@@ -959,6 +955,7 @@ async function boot() {
   const s = await (await fetch('/api/session')).json();
   if (s.needLogin && !s.ok) return showLogin();
   await load();
+  try { const r = await api('/api/holidays'); if (r.ok) Core.setHolidays((await r.json()).dates); } catch {}
   try { const r = await api('/api/base-rate'); if (r.ok) { const j = await r.json(); BASE = { series: Core.mergeBaseRates(Core.BASE_RATE_FALLBACK, j.series), current: j.current, live: j.live }; } } catch {}
   applyTheme();
   if (pushSupported() && Notification.permission === 'granted') navigator.serviceWorker.register('/sw.js').catch(() => {});

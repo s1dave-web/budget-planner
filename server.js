@@ -154,6 +154,25 @@ async function refreshBaseRate() {
   } finally { clearTimeout(timer); }
 }
 refreshBaseRate(); setInterval(refreshBaseRate, 6 * 3600e3).unref();
+// England & Wales bank holidays from GOV.UK (one-off changes); the regular ones are calculated in core
+const HOL_FILE = path.join(DATA_DIR, 'bank-holidays.json');
+let holidays = { dates: [], fetchedAt: null };
+try { holidays = JSON.parse(fs.readFileSync(HOL_FILE, 'utf8')); CORE.setHolidays(holidays.dates); } catch {}
+async function refreshHolidays() {
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch('https://www.gov.uk/bank-holidays.json', { signal: ctl.signal, headers: { Accept: 'application/json', 'User-Agent': 'BudgetPlanner/1.0' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const ev = (await r.json())['england-and-wales']?.events || [];
+    if (ev.length < 20) throw new Error('unexpected response');
+    holidays = { dates: ev.map(e => e.date).filter(Boolean).sort(), fetchedAt: new Date().toISOString() };
+    CORE.setHolidays(holidays.dates);
+    await fsp.writeFile(HOL_FILE, JSON.stringify(holidays));
+    console.log(`Bank holidays updated (${holidays.dates[0]} to ${holidays.dates[holidays.dates.length - 1]})`);
+  } catch (e) { console.log('Bank holiday fetch failed (using calculated dates):', e.message); }
+  finally { clearTimeout(timer); }
+}
+refreshHolidays(); setInterval(refreshHolidays, 24 * 3600e3).unref();
 const baseSeries = (D) => CORE.mergeBaseRates(CORE.BASE_RATE_FALLBACK, baseCache.series, D && D.baseRates);
 const baseInfo = (D) => { const series = baseSeries(D); return { series, current: series[series.length - 1], fetchedAt: baseCache.fetchedAt, live: !!baseCache.ok, error: baseCache.ok ? undefined : baseCache.error, manual: (D && D.baseRates) || [] }; };
 
@@ -315,6 +334,7 @@ async function handle(req, res) {
         return res.end(buf);
       }
     }
+    if (p === '/api/holidays' && req.method === 'GET') return send(res, 200, { dates: holidays.dates, fetchedAt: holidays.fetchedAt }, { 'Cache-Control': 'no-store' });
     if (p === '/api/base-rate' && req.method === 'GET') {
       const { series, current, fetchedAt, live, error } = baseInfo(null);
       return send(res, 200, { series, current, fetchedAt, live, error }, { 'Cache-Control': 'no-store' });

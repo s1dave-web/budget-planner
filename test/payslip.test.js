@@ -108,3 +108,19 @@ test('an unlisted deduction is found through the printed total deductions', () =
     [3900, 600, 300, 20, 2980, 150, true, 3000, 1000]);
   assert.strictEqual(C.normaliseSlip(r.fields).difference, 0);
 });
+
+test('payday: the 23rd, or the working day before (weekends and England & Wales bank holidays)', () => {
+  const D = { settings: { payday: 23 }, periods: {} };
+  assert.strictEqual(C.defaultPayday(D, '2027-05'), '2027-05-21'); // Sunday -> Friday
+  assert.strictEqual(C.defaultPayday(D, '2027-10'), '2027-10-22'); // Saturday -> Friday
+  assert.strictEqual(C.defaultPayday(D, '2027-08'), '2027-08-23'); // a normal Monday
+  assert.strictEqual(C.defaultPayday(D, '2035-03'), '2035-03-22'); // Good Friday -> Thursday
+  D.settings.decemberPayday = 18;
+  assert.strictEqual(C.defaultPayday(D, '2026-12'), '2026-12-18');
+  assert.strictEqual(C.defaultPayday(D, '2027-12'), '2027-12-17'); // the 18th is a Saturday
+  assert.deepStrictEqual([...C.bankHolidays(2027)].sort(), ['2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28']);
+  // GOV.UK's list wins for the years it covers (2022: spring holiday moved to 2 June, plus 3 June and 19 Sept)
+  C.setHolidays(['2022-01-03', '2022-04-15', '2022-04-18', '2022-05-02', '2022-06-02', '2022-06-03', '2022-08-29', '2022-09-19', '2022-12-26', '2022-12-27']);
+  assert.ok(!C.isWorkingDay('2022-09-19') && C.isWorkingDay('2022-05-30'));
+  C.setHolidays([]);
+});
