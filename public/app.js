@@ -191,7 +191,8 @@ function go(v) { view = v; location.hash = v; render(); window.scrollTo(0, 0); }
 function render() {
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === view));
   const fn = { overview: vOverview, month: vMonth, bills: vBills, debts: vDebts, pay: vPay, settings: vSettings }[view] || vOverview;
-  main.innerHTML = fn();
+  try { main.innerHTML = fn(); }
+  catch (e) { console.error(e); main.innerHTML = `<div class="card taped" style="margin-top:20px"><div class="empty">Something went wrong showing this page.</div><p class="sub" style="text-align:center">${esc(e.message)} — the other pages still work. Please report this so it can be fixed.</p></div>`; }
   if (view === 'month') $('.chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   if (view === 'pay') payLive();
 }
@@ -394,7 +395,7 @@ function vHistory() {
   <div class="grid g4">
     <div class="card stat hero"><div class="label">Basic salary now</div><div class="value num">${H.basic_now ? money(Math.round(H.basic_now.yearly)) : money(Math.round(H.years[H.years.length - 1].avg_gross_month * 12))}</div><div class="hint">${H.basic_now ? `a year · since ${monthYear(H.basic_now.since)}` : 'a year (from average gross)'}</div></div>
     <div class="card stat"><div class="label">Pay growth</div><div class="value num ${H.basic_growth_pct >= 0 ? 'pos' : 'neg'}">${H.basic_growth_pct == null ? '—' : (H.basic_growth_pct >= 0 ? '+' : '') + H.basic_growth_pct + '%'}</div><div class="hint">${H.basic_start ? `since ${monthYear(H.basic_start.date)}${H.basic_growth_per_year_pct != null ? ` · ${H.basic_growth_per_year_pct}% a year` : ''}` : 'needs basic salary on payslips'}</div></div>
-    <div class="card stat"><div class="label">Earned (gross)</div><div class="value num">${money(Math.round(T.gross))}</div><div class="hint">${H.payslips} payslips · ${monthYear(H.from)} – ${monthYear(H.to)}</div></div>
+    <div class="card stat"><div class="label">Earned (gross)</div><div class="value num">${money(Math.round(T.gross))}</div><div class="hint">${H.payslips} payslip${H.payslips === 1 ? "" : "s"} · ${monthYear(H.from)} – ${monthYear(H.to)}</div></div>
     <div class="card stat"><div class="label">Taken home</div><div class="value num pos">${money(Math.round(T.net))}</div><div class="hint">tax & NI ${money(Math.round(T.tax + T.ni))} · pension ${money(Math.round(T.pension))}</div></div>
   </div>
   <div class="card" style="margin-top:16px">

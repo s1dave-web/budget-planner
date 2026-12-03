@@ -56,3 +56,12 @@ test('CSV import and earnings history with pay rises', () => {
   assert.deepStrictEqual(H.years.map(y => y.tax_year), ['2024/25', '2025/26']);
   assert.strictEqual(H.basic_now.yearly, 37200);
 });
+
+test('earnings history with a single payslip (no pay rises yet)', () => {
+  const D = { payslips: [C.normaliseSlip({ id: 'one', payDate: '2026-11-23', gross: 4282.71, tax: 647.2, ni: 253.15, pension: 194.6, pensionSacrifice: true, net: 3382.36, basic: 3558.75 })] };
+  const H = C.earningsHistory(D);
+  assert.strictEqual(H.rises.length, 0);
+  assert.strictEqual(H.basic_now.since, '2026-11-23');
+  assert.strictEqual(H.basic_start.date, '2026-11-23');
+  for (const k of ['from', 'to']) assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(H[k]));
+});
