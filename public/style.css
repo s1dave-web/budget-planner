@@ -212,7 +212,7 @@ button.cat-row:hover { background: color-mix(in srgb, #ffe680 18%, transparent);
 .cat-item .nm small { display: block; font-size: 12px; }
 .cat-item .amt { font: 600 14px var(--serif); }
 .debt .top { display: flex; gap: 12px; align-items: center; }
-.debt .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 14px; }
+.debt .kv, .card .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 14px; }
 .kv .k { color: var(--ink-2); font-size: 12px; } .kv .v { font-weight: 700; }
 .spark { width: 100%; height: 60px; margin-top: 12px; }
 .spark path.l { fill: none; stroke: var(--accent); stroke-width: 2; }
@@ -281,7 +281,7 @@ details summary { cursor: pointer; }
   .hero::before { width: 60px; height: 18px; top: -8px; }
   h1 { font-size: 26px; }
   .field input, .field select, .login input { font-size: 16px; }
-  .debt .kv { grid-template-columns: 1fr 1fr; }
+  .debt .kv, .card .kv { grid-template-columns: 1fr 1fr; }
   .list::before { left: 58px; }
   .daysep { padding-left: 72px; }
   .stamp { font-size: 9.5px; letter-spacing: .1em; padding: 3px 4px 2px; }
@@ -325,3 +325,16 @@ body.locked main::before { display: none; }
 .pbars small { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
 .mini-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--ruled); }
 .mini-row:first-child { border-top: 0; }
+
+/* ---- charts, statement review */
+.lchart { width: 100%; height: 180px; display: block; margin-top: 6px; }
+.lchart .ax { font: 500 11px var(--sans, system-ui); fill: var(--ink-2); }
+.stmt { border: 1px solid var(--rule); border-radius: 8px; max-height: 38vh; overflow-y: auto; background: var(--sheet); }
+.srow { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 9px 12px; border-top: 1px solid var(--ruled); cursor: pointer; }
+.srow:first-child { border-top: 0; }
+.srow input[type=checkbox] { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--accent); }
+.srow small { font-size: 12.5px; }
+.srow .num { white-space: nowrap; }
+.mini { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; margin-left: 6px; }
+.mini input { vertical-align: -2px; accent-color: var(--accent); }
+.mini-sel { font-size: 13px; padding: 3px 6px; margin-top: 5px; max-width: 46%; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); color: var(--ink); }

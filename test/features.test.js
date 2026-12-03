@@ -1,0 +1,88 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const C = require('../lib/core');
+
+const NATIONWIDE = `"Account Name:","FlexDirect ****1234"
+"Account Balance:","£1,000.00"
+"Available Balance: ","£1,000.00"
+
+"Date","Transaction type","Description","Paid out","Paid in","Balance"
+"23 Nov 2026","Bank credit","ACME PAYROLL LTD","","£3,000.00","£4,000.00"
+"01 Dec 2026","Direct debit","OCTOPUS ENERGY","£92.40","","£3,907.60"
+"02 Dec 2026","Visa purchase","TESCO STORES 1234","£23.10","","£3,884.50"
+"05 Dec 2026","Direct debit","WARRINGTON BC CTAX","£150.00","","£3,734.50"`;
+
+const budget = () => ({
+  settings: { payday: 23 }, debts: [],
+  payees: { SALARY: { name: 'Acme Salary', category: 'Income' }, ENERGY: { name: 'Octopus Energy', category: 'Utilities', logo: 'octopus.energy' }, CTAX: { name: 'Warrington Council', category: 'Housing' } },
+  periods: { '2026-11': { payday: '2026-11-23', items: [
+    { id: 'a', date: '2026-11-23', payee: 'SALARY', amount: 3000, kind: 'in', paid: false },
+    { id: 'b', date: '2026-12-01', payee: 'ENERGY', amount: 85, kind: 'out', paid: false },
+    { id: 'c', date: '2026-12-05', payee: 'CTAX', amount: 150, kind: 'out', paid: false },
+  ] } },
+});
+
+test('Nationwide CSV statement is read', () => {
+  const s = C.parseStatement(NATIONWIDE);
+  assert.strictEqual(s.account, 'FlexDirect ****1234');
+  assert.strictEqual(s.rows.length, 4);
+  assert.deepStrictEqual(s.rows.map(r => r.amount), [3000, -92.4, -23.1, -150]);
+  assert.strictEqual(s.rows[1].date, '2026-12-01');
+});
+
+test('OFX statement is read', () => {
+  const s = C.parseStatement('<OFX><BANKACCTFROM><ACCTID>12345678</BANKACCTFROM><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261201120000<TRNAMT>-92.40<NAME>OCTOPUS ENERGY</STMTTRN></OFX>');
+  assert.strictEqual(s.rows[0].amount, -92.4); assert.strictEqual(s.rows[0].date, '2026-12-01'); assert.strictEqual(s.account, '12345678');
+});
+
+test('statement rows match planned bills by name, amount and date; the rest are unplanned', () => {
+  const D = budget(), rows = C.matchStatement(D, C.parseStatement(NATIONWIDE).rows);
+  const by = Object.fromEntries(rows.map(r => [r.description, r]));
+  assert.strictEqual(by['ACME PAYROLL LTD'].payment.id, 'a');
+  assert.strictEqual(by['OCTOPUS ENERGY'].payment.id, 'b'); assert.ok(by['OCTOPUS ENERGY'].changed); assert.strictEqual(by['OCTOPUS ENERGY'].diff, 7.4);
+  assert.strictEqual(by['WARRINGTON BC CTAX'].payment.id, 'c'); // name words + exact amount
+  assert.strictEqual(by['TESCO STORES 1234'].status, 'unplanned');
+  const res = C.applyStatement(D, rows, rows.map(r => r.status === 'match' ? { id: r.id, action: 'tick', update_amount: true } : { id: r.id, action: 'add', category: 'Food' }));
+  assert.deepStrictEqual(res, { ticked: 3, updated: 1, added: 1, skipped: 0 });
+  const it = D.periods['2026-11'].items;
+  assert.ok(it.find(i => i.id === 'b').paid); assert.strictEqual(it.find(i => i.id === 'b').amount, 92.4); assert.strictEqual(it.find(i => i.id === 'b').planned, 85);
+  assert.ok(it.find(i => i.unplanned && i.amount === 23.1));
+  // importing the same file again changes nothing
+  const again = C.matchStatement(D, C.parseStatement(NATIONWIDE).rows);
+  assert.ok(again.every(r => r.status === 'imported'));
+});
+
+test('overpaying shortens the term and saves interest', () => {
+  const D = { periods: {}, payees: {}, settings: {}, debts: [] };
+  const d = { id: 'm', name: 'Mortgage', balance: 50000, balanceDate: '2026-12-01', apr: 4.5, payment: 700, payDay: 1 };
+  const r = C.overpayWhatIf(D, d, C.BASE_RATE_FALLBACK, { monthly: 200, from: '2026-12-01', growth: 5 });
+  assert.ok(r.what_if.payoff < r.plan.payoff);
+  assert.ok(r.interest_saved > 1000);
+  assert.ok(r.months_sooner > 12);
+  assert.ok(r.invest_instead.invest_extra > 0 && r.invest_instead.overpay_then_invest > 0);
+  const none = C.overpayWhatIf(D, d, C.BASE_RATE_FALLBACK, {});
+  assert.strictEqual(none.interest_saved, 0);
+});
+
+test('retirement projection in today\'s money', () => {
+  const D = { payslips: [], settings: { retire: { birth_year: 1993, retire_age: 60, growth: 5, inflation: 2.5, workplace_monthly: 500 } },
+    savings: { accounts: [{ id: 'p', name: 'SIPP', type: 'sipp', balances: [{ date: C.today(), value: 80000 }] }] } };
+  const R = C.retirementProjection(D);
+  assert.ok(R.at_retirement.pot > 300000 && R.at_retirement.pot < 1000000, String(R.at_retirement.pot));
+  assert.strictEqual(R.at_retirement.tax_free_lump, Math.round(Math.min(R.at_retirement.pot * 0.25, C.LUMP_SUM_ALLOWANCE)));
+  assert.ok(R.with_state_pension.yearly > R.at_retirement.yearly_income);
+  assert.strictEqual(C.retirementProjection({ settings: {}, payslips: [] }).needs, 'birth_year');
+});
+
+test('solar payback', () => {
+  const D = { solar: { cost: 9000, import_rate: 25, export_rate: 15, entries: [{ month: '2026-06', generated: 600, exported: 300 }, { month: '2026-07', generated: 500, exported: 200, saving: 100 }] } };
+  const S = C.solarSummary(D);
+  assert.strictEqual(S.months[0].saving, 120); // 300 × 25p + 300 × 15p
+  assert.strictEqual(S.saved, 220);
+  assert.strictEqual(S.left, 8780);
+  assert.ok(S.payback_month > '2026');
+});
+
+test('Trading 212 tickers are tidied', () => {
+  assert.strictEqual(C.t212Ticker('VWRPl_EQ'), 'VWRP'); assert.strictEqual(C.t212Ticker('VFEMl_EQ'), 'VFEM'); assert.strictEqual(C.t212Ticker('AAPL_US_EQ'), 'AAPL');
+});

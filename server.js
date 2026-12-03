@@ -128,6 +128,23 @@ const BASE_FILE = path.join(DATA_DIR, 'base-rate.json');
 let baseCache = { series: [], fetchedAt: null, ok: false };
 try { baseCache = JSON.parse(fs.readFileSync(BASE_FILE, 'utf8')); } catch {}
 const BOE_URL = 'https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=01/Jan/2020&Dateto=now&SeriesCodes=IUDBEDR&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N';
+// Push a notification when the Bank of England changes Bank Rate, with what it does to tracker debts.
+async function baseRateAlert(prev, now) {
+  const D = (await readStore()).data;
+  if (D.settings?.notify?.baseRate === false || D.settings?.notify?.enabled === false) return;
+  const after = baseSeries(D), before = after.filter(s => s.from !== now.from);
+  const lines = [];
+  for (const d of D.debts || []) {
+    const a = CORE.debtProjection(D, d, after), b = CORE.debtProjection(D, d, before);
+    const ra = a.rateNow.apr, rb = b.rateNow.apr, na = a.next, nb = b.next;
+    if (Math.abs(ra - rb) > 0.001 || (na && nb && Math.abs(na.apr - nb.apr) > 0.001)) {
+      const pa = a.expected, pb = b.expected;
+      lines.push(`${d.name}: ${(na && nb && Math.abs(na.apr - nb.apr) > 0.001 ? na.apr : ra).toFixed(2)}%${pa && pb ? ` · about £${Math.round(pa)}/month (was £${Math.round(pb)})` : ''}`);
+    }
+  }
+  const dir = now.rate < prev.rate ? 'cut' : 'raised';
+  await notifier.sendAll({ title: `Base rate ${dir} to ${now.rate}%`, body: (lines.length ? lines.join('\n') : `Was ${prev.rate}%.`) + (lines.length ? '' : ''), url: '/#debts', tag: 'base-rate' });
+}
 async function refreshBaseRate() {
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 20000);
   try {
@@ -145,7 +162,14 @@ async function refreshBaseRate() {
     const series = [];
     for (const x of rows) if (!series.length || series[series.length - 1].rate !== x.rate) series.push({ from: x.date, rate: x.rate });
     if (rows.length < 50) throw new Error('unexpected response (' + rows.length + ' rows)');
-    baseCache = { series, fetchedAt: new Date().toISOString(), ok: true, source: 'Bank of England (IUDBEDR)', latest: series[series.length - 1] };
+    const prevLatest = baseCache.latest, alerted = baseCache.alerted;
+    baseCache = { series, fetchedAt: new Date().toISOString(), ok: true, source: 'Bank of England (IUDBEDR)', latest: series[series.length - 1], alerted: alerted || null };
+    const L = baseCache.latest;
+    if (!prevLatest) baseCache.alerted = L.from; // first fetch: nothing to compare with
+    else if (L.from !== prevLatest.from && L.from !== baseCache.alerted && L.rate !== prevLatest.rate) {
+      baseCache.alerted = L.from;
+      baseRateAlert(prevLatest, L).catch(e => console.log('Base rate alert failed:', e.message));
+    }
     await fsp.writeFile(BASE_FILE, JSON.stringify(baseCache));
     console.log(`Base rate updated: ${baseCache.latest.rate}% since ${baseCache.latest.from}`);
   } catch (e) {
@@ -205,7 +229,12 @@ async function backfillEmployerPension() {
 }
 setTimeout(backfillEmployerPension, 3000).unref();
 
-const mcp = createMcp({ read: readStore, mutate, baseInfo });
+const { createT212 } = require('./lib/t212');
+const { createSolarHA } = require('./lib/solarha');
+const t212 = createT212({ dataDir: DATA_DIR, mutate });
+const solarHA = createSolarHA({ dataDir: DATA_DIR, mutate });
+t212.start(); solarHA.start();
+const mcp = createMcp({ read: readStore, mutate, baseInfo, t212, solarHA });
 const { createNotifier } = require('./lib/notify');
 const notifier = createNotifier({ dataDir: DATA_DIR, readStore, mutate, secret: SECRET, contact: process.env.PUSH_CONTACT });
 const oauth = createOAuth({ dataDir: DATA_DIR, secret: SECRET + ':oauth', checkPassword: (p) => !!PASSWORD && typeof p === 'string' && sameHash(p, PASSWORD), redirectHosts: REDIRECT_HOSTS });
@@ -328,6 +357,14 @@ async function handle(req, res) {
     }
     if (p === '/api/push/unsubscribe' && req.method === 'POST') { const b = await readBody(req, 8e3).catch(() => ({})); await notifier.unsubscribe(b.endpoint); return send(res, 200, { ok: true }); }
     if (p === '/api/push/test' && req.method === 'POST') return send(res, 200, { sent: await notifier.test() });
+    if (p === '/api/t212' && req.method === 'GET') return send(res, 200, t212.status());
+    if (p === '/api/t212' && req.method === 'PUT') { const b = await readBody(req, 1e4).catch(() => ({})); try { return send(res, 200, await t212.configure(b)); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p === '/api/t212' && req.method === 'DELETE') { await t212.remove(); return send(res, 200, { ok: true }); }
+    if (p === '/api/t212/sync' && req.method === 'POST') { try { return send(res, 200, await t212.sync()); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p === '/api/solar-ha' && req.method === 'GET') return send(res, 200, solarHA.status());
+    if (p === '/api/solar-ha' && req.method === 'PUT') { const b = await readBody(req, 1e4).catch(() => ({})); try { return send(res, 200, await solarHA.configure(b)); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p === '/api/solar-ha' && req.method === 'DELETE') { await solarHA.remove(); return send(res, 200, { ok: true }); }
+    if (p === '/api/solar-ha/poll' && req.method === 'POST') { try { return send(res, 200, { last: await solarHA.poll() }); } catch (e) { return send(res, 400, { error: e.message }); } }
     if (p === '/api/push/run' && req.method === 'POST') return send(res, 200, await notifier.run({ force: true }));
 
     if (p === '/api/data' && req.method === 'GET') {

@@ -70,6 +70,29 @@ The **Savings** page keeps ISAs, SIPPs, workplace pensions and savings accounts 
 
 On first start after updating, the server reads the employer pension line from payslip PDFs it already has stored.
 
+## Trading 212 sync
+
+Settings → **Trading 212** → Connect. In the Trading 212 app go to *Settings → API (Beta)* on your Stocks ISA and generate a key with read-only permissions (account data, portfolio, history). Every 6 hours the server updates the account's value, fund split, deposits and withdrawals (these count toward the ISA allowance; transfers in from another ISA don't) and dividends. The key is stored in `/data/t212.json` on the server, not in your budget data or exports. Trading 212's API doesn't cover SIPP or Cash ISA accounts yet.
+
+## Bank statement import
+
+Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an OFX file. Each transaction is matched to a planned bill by name, amount and date. You then review the matches:
+
+- Matched bills are ticked as paid. You can also set them to the amount that actually went out; the planned figure is kept and shown as a ▲/▼ difference.
+- Anything not in your plan can be added as a one-off payment.
+- Transactions are remembered, so importing an overlapping statement doesn't double up.
+- When you confirm a match, the bank's description is learned for that payee.
+
+## Overpayments, retirement, base-rate alerts, solar
+
+- **What if I overpay?** On each debt with interest: an extra amount each month and/or a lump sum. It shows the new payoff date, how much sooner, the interest saved, and a comparison with investing the same money instead.
+- **Retirement** (Savings page): pension pots projected to your retirement age in today's money. It shows the 25% tax-free lump sum, the income from drawdown and the State Pension (£12,548 a year in 2026/27). The assumptions are editable.
+- **Base-rate alerts**: when the Bank of England changes Bank Rate you get a push notification with the new rate for each tracker debt and its estimated payment. It can be turned off under Reminders.
+- **Solar payback** (Debts page):
+  - Enter the system cost and your import and export prices, then add months by hand, or connect Home Assistant under Settings.
+  - With Home Assistant connected, the server reads two lifetime kWh sensors hourly (e.g. `sensor.lux_solar_output_total` and `sensor.lux_power_to_grid_total`) and adds the difference to the month.
+  - Saving = (generated − exported) × import price + exported × export price.
+
 ## Payslips: estimated vs verified
 
 Salary payments start out **Estimated** (amber badge). On the **Pay** tab, use **Upload payslip** to add a PDF. It's read in your browser, the figures are filled in for you to check (with a live "adds up" check), and saving it:

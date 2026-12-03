@@ -177,7 +177,7 @@ function render() {
   catch (e) { console.error(e); main.innerHTML = `<div class="card taped" style="margin-top:20px"><div class="empty">Something went wrong showing this page.</div><p class="sub" style="text-align:center">${esc(e.message)} — the other pages still work. Please report this so it can be fixed.</p></div>`; }
   if (view === 'month') $('.chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   if (view === 'pay') payLive();
-  if (view === 'settings') refreshPushUI();
+  if (view === 'settings') { refreshPushUI(); fillIntegrations(); }
 }
 const yearSeg = () => `<div class="seg">${years().filter(y => yearKeys(y).length > 1 || y === year).map(y => `<button data-act="year" data-y="${y}" class="${y === year ? 'on' : ''}">${y}</button>`).join('')}</div>`;
 
@@ -245,7 +245,7 @@ function barChart(T) {
 function itemRow(i, k) {
   const p = payee(i.payee);
   const desc = [fmtDate(i.date), p.category, i.note].filter(Boolean).map(esc).join(' · ');
-  const badge = i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
+  const badge = i.planned != null && Math.abs(i.planned - i.amount) >= 0.01 ? `<span class="badge est" title="Planned ${money(i.planned, { pence: true })}">${i.amount > i.planned ? '▲' : '▼'} ${money(Math.abs(i.amount - i.planned), { pence: true })}</span>` : i.unplanned ? '<span class="badge est" title="Found on your bank statement">Unplanned</span>' : i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
   return `<div class="item ${i.paid ? 'paid' : ''}" data-act="edit-item" data-k="${k}" data-id="${i.id}">
     ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))} ${badge}</div><div class="desc">${desc}</div></div>
     ${i.paid ? `<span class="stamp ${i.kind === 'in' ? 'in' : ''}">${i.kind === 'in' ? 'Received' : 'Paid'}</span>` : ''}
@@ -264,7 +264,7 @@ function vMonth() {
   for (const i of items) { if (i.date !== last) { list += `<div class="daysep">${fmtDate(i.date)}</div>`; last = i.date; } list += itemRow(i, k); }
   return `
   <div class="head"><div><h1>${keyLabel(k, true)}</h1><div class="sub">Pay period ${fmtDate(periodStart(k), false)} – ${fmtDate(periodEnd(k), false)} · <a href="#" data-act="edit-payday">payday ${fmtDate(periodStart(k))}</a></div></div>
-    <div class="row-btns"><button class="btn sm" data-act="fill">↻ Add missing bills</button><button class="btn sm" data-act="all-paid">✓ Mark all paid</button><button class="btn sm ghost danger" data-act="del-period">Delete</button></div></div>
+    <div class="row-btns"><button class="btn sm primary" data-act="stmt">⇪ Import statement</button><button class="btn sm" data-act="fill">↻ Add missing bills</button><button class="btn sm" data-act="all-paid">✓ Mark all paid</button><button class="btn sm ghost danger" data-act="del-period">Delete</button></div></div>
   <div class="chips">${chips}<button class="chip" data-act="new-period"><b>＋</b><small>Next month</small></button></div>
   <div class="grid g3">
     <div class="card stat"><div class="label">In</div><div class="value num pos">${money(T.inc)}</div><div class="hint">${(() => { const sal = p.items.filter(i => i.payee === 'SALARY' && i.kind === 'in'); return !sal.length ? '' : sal.every(i => i.verified) ? '✓ Salary verified' : 'Salary estimated'; })()}</div></div>
@@ -332,6 +332,7 @@ function vDebts() {
         ${d.balanceDate ? `<div><div class="k">Balance set</div><div class="v">${money(+d.balance, { pence: true })} <span class="sub">on ${dLabel(d.balanceDate)}</span></div></div>` : ''}
       </div>
       ${spark(full.pts)}
+      ${rateNow.apr > 0 || (next && next.apr > 0) ? `<div class="row-btns" style="margin-top:10px"><button class="btn sm" data-act="whatif" data-id="${esc(d.id)}">What if I overpay?</button></div>` : ''}
     </div>`;
   }).join('');
   return `
@@ -341,7 +342,8 @@ function vDebts() {
     <div class="card stat"><div class="label">End of ${year}</div><div class="value num pos">${money(Math.round(end))}</div><div class="hint">${money(Math.round(now - end))} cleared</div></div>
     <div class="card stat hero"><div class="label">Debt free</div><div class="value">${free ? mLabel(free) : '—'}</div></div>
   </div>
-  <div class="grid g2" style="margin-top:16px">${cards || '<div class="empty">No debts 🎉</div>'}</div>`;
+  <div class="grid g2" style="margin-top:16px">${cards || '<div class="empty">No debts 🎉</div>'}</div>
+  ${solarPart()}`;
 }
 function spark(pts) {
   if (pts.length < 2) return '';
@@ -349,6 +351,246 @@ function spark(pts) {
   const xy = pts.map((p, i) => [i / (pts.length - 1) * W, 4 + (H - 8) * (1 - p.bal / max)]);
   const line = xy.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="a" d="${line}L${W} ${H}L0 ${H}Z"/><path class="l" d="${line}" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+// ---- shared: a two-line chart (balance over time, or pot by age)
+function lineChart(series, { h = 180, fmtX = (x) => x, fmtY = (y) => money(Math.round(y)) } = {}) {
+  const all = series.flatMap(s => s.pts); if (all.length < 2) return '';
+  const xs = all.map(p => p.x), ys = all.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys) || 1, W = 600, P = 8;
+  const X = (x) => P + (x - x0) / ((x1 - x0) || 1) * (W - 2 * P), Y = (y) => h - 18 - y / y1 * (h - 30);
+  const path = (s) => s.pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join('');
+  return `<svg class="lchart" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" role="img">
+    <line x1="${P}" x2="${W - P}" y1="${h - 18}" y2="${h - 18}" stroke="var(--rule)"/>
+    ${series.map(s => `<path d="${path(s)}" fill="none" stroke="${s.color}" stroke-width="2.4" ${s.dash ? 'stroke-dasharray="6 5"' : ''} vector-effect="non-scaling-stroke"/>`).join('')}
+    <text x="${P}" y="${h - 3}" class="ax">${esc(fmtX(x0))}</text><text x="${W - P}" y="${h - 3}" class="ax" text-anchor="end">${esc(fmtX(x1))}</text>
+    <text x="${P}" y="11" class="ax">${esc(fmtY(y1))}</text></svg>
+    <div class="legend" style="margin-top:4px">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>`;
+}
+const dateNum = (s) => +s.slice(0, 4) + (+s.slice(5, 7) - 1) / 12;
+const ago = (iso) => { if (!iso) return 'never'; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 2 ? 'just now' : m < 90 ? m + ' min ago' : m < 48 * 60 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+async function refreshFromServer() { if (dirty) return; await load(); projCache.clear(); render(); }
+
+// ---- overpayment what-if
+function whatIf(id) {
+  const d = D.debts.find(x => x.id === id); if (!d) return;
+  const W = (D.settings.whatif ||= {});
+  openSheet(`<h3>What if I overpay ${esc(d.name)}?</h3>
+    <div class="frow">${F('Extra each month (£)', `<input name="monthly" type="number" step="10" inputmode="decimal" value="${esc(W[id]?.monthly ?? 100)}">`)}${F('Starting', `<input name="from" type="date" value="${today()}">`)}</div>
+    <div class="frow">${F('One-off lump sum (£)', `<input name="lump" type="number" step="100" inputmode="decimal" value="${esc(W[id]?.lump ?? '')}" placeholder="optional">`)}${F('On', `<input name="lumpDate" type="date" value="${today()}">`)}</div>
+    <div class="frow">${F('Investing instead would grow at (% a year)', `<input name="growth" type="number" step="0.5" value="${esc(W.growth ?? 5)}">`)}<div></div></div>
+    <div id="wi-out"></div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Close</button></div>`, (el) => {
+    const draw = () => {
+      const monthly = +val('monthly') || 0, lump = +val('lump') || 0, growth = val('growth') === '' ? 5 : +val('growth');
+      const r = Core.overpayWhatIf(D, d, baseSeries(), { monthly, from: val('from') || today(), lumps: lump ? [{ date: val('lumpDate') || today(), amount: lump }] : [], growth });
+      const inv = r.invest_instead;
+      $('#wi-out', el).innerHTML = r.plan.never ? '<p class="neg">At the current payment this never gets paid off.</p>' : `
+        <div class="grid" style="grid-template-columns:repeat(3,1fr);gap:10px;margin:6px 0 12px">
+          <div class="card stat"><div class="label">Paid off</div><div class="value" style="font-size:22px">${r.what_if.payoff ? mLabel(r.what_if.payoff) : '—'}</div><div class="hint">instead of ${mLabel(r.plan.payoff)}</div></div>
+          <div class="card stat"><div class="label">Sooner by</div><div class="value" style="font-size:22px">${r.months_sooner != null ? `${Math.floor(r.months_sooner / 12) ? Math.floor(r.months_sooner / 12) + 'y ' : ''}${r.months_sooner % 12}m` : '—'}</div></div>
+          <div class="card stat"><div class="label">Interest saved</div><div class="value num pos" style="font-size:22px">${money(Math.round(r.interest_saved))}</div><div class="hint">of ${money(Math.round(r.plan.interest))}</div></div>
+        </div>
+        ${lineChart([{ name: 'As planned', color: 'var(--ink-2)', dash: true, pts: r.pts.plan.map(p => ({ x: dateNum(p.date), y: p.bal })) }, { name: 'With overpayments', color: 'var(--accent)', pts: r.pts.what.map(p => ({ x: dateNum(p.date), y: p.bal })) }], { fmtX: (x) => String(Math.floor(x)) })}
+        ${inv && (monthly || lump) ? `<div class="card" style="margin-top:12px"><b>Or invest it instead?</b>
+          <p class="sub" style="margin:6px 0 0">By ${mLabel(inv.by)}, at ${inv.growth}% a year:</p>
+          <div class="kv"><div><div class="k">Overpay, then invest the freed-up payment</div><div class="v">${money(Math.round(inv.overpay_then_invest))}</div></div><div><div class="k">Invest the extra, debt runs to term</div><div class="v">${money(Math.round(inv.invest_extra))}</div></div></div>
+          <p class="sub" style="margin:8px 0 0">${inv.better === 'overpay' ? 'Overpaying comes out ahead at this growth rate — and it’s a guaranteed return.' : `Investing comes out ${money(Math.round(inv.invest_extra - inv.overpay_then_invest))} ahead at ${inv.growth}% — but that growth isn’t guaranteed, and overpaying is a sure return at the debt’s rate.`} Ignores tax: in an ISA growth is tax-free.</p></div>` : ''}`;
+      W[id] = { monthly, lump }; W.growth = growth;
+    };
+    el.oninput = draw; draw();
+    el.onclick = (e) => { if (e.target.closest('[data-s=cancel]')) { closeSheet(); save(); } };
+  });
+}
+
+// ---- solar payback (on the Debts page)
+function solarPart() {
+  const S = Core.solarSummary(D);
+  if (!S) return `<h2>Solar payback</h2><div class="card"><p class="sub" style="margin-top:0">Track how fast your solar panels pay for themselves: what they cost against what they save on your energy bill each month.</p><button class="btn" data-act="solar-edit">Set up solar</button></div>`;
+  const last = S.months.slice(-12), mx = Math.max(1, ...last.map(m => m.saving));
+  return `<h2>Solar payback</h2>
+  <div class="grid g4">
+    <div class="card stat hero"><div class="label">Paid back</div><div class="value num">${S.pct != null ? Math.round(S.pct) + '%' : '—'}</div><div class="hint">${money(Math.round(S.saved))} of ${money(S.cost)}</div></div>
+    <div class="card stat"><div class="label">Saving a year</div><div class="value num pos">${money(Math.round(S.per_year))}</div><div class="hint">${S.months.length >= 12 ? 'last 12 months' : S.months.length ? `${S.months.length} month${S.months.length > 1 ? 's' : ''} so far${(D.solar.expected_yearly ? ' + your estimate' : ', scaled up')}` : 'your estimate'}</div></div>
+    <div class="card stat"><div class="label">Paid back by</div><div class="value" style="font-size:24px">${S.payback_month === 'paid back' ? 'Done 🎉' : S.payback_month ? mLabel(S.payback_month + '-01') : '—'}</div><div class="hint">${S.years_left != null && S.left ? `${S.years_left} years to go` : ''}</div></div>
+    <div class="card stat"><div class="label">Generated</div><div class="value num">${Math.round(S.totals.generated).toLocaleString('en-GB')} kWh</div><div class="hint">${Math.round(S.totals.self_used).toLocaleString('en-GB')} used · ${Math.round(S.totals.exported).toLocaleString('en-GB')} exported</div></div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div class="head" style="margin-bottom:8px"><b class="note-hand" style="font-size:22px">Saved each month</b><div class="row-btns"><button class="btn sm" data-act="solar-month">＋ Add a month</button><button class="btn sm ghost" data-act="solar-edit">Settings</button></div></div>
+    ${last.length ? `<div class="pbars">${last.map(m => `<div class="pb" title="${m.generated} kWh generated, ${m.exported} exported"><div class="stack" style="height:${m.saving / mx * 100}%"><i style="flex:1;background:var(--gold)"></i></div><small>${keyLabel(m.month)} ${m.month.slice(2, 4)}<br><b>${money(Math.round(m.saving))}</b></small></div>`).join('')}</div>`
+      : `<p class="sub">No months yet. ${S.ha ? 'Home Assistant readings will start filling this in.' : 'Add months by hand, or connect Home Assistant in Settings to fill them in automatically.'}</p>`}
+    <p class="sub">Saving = solar you used yourself × ${S.import_rate ?? '?'}p + exported × ${S.export_rate ?? '?'}p. Battery charging from the grid isn’t counted.</p>
+  </div>`;
+}
+function solarEdit() {
+  const S = (D.solar ||= { entries: [] });
+  openSheet(`<h3>Solar panels</h3>
+    <div class="frow">${F('System cost (£)', `<input name="cost" type="number" step="1" value="${esc(S.cost ?? '')}">`)}${F('Installed', `<input name="installed" type="date" value="${esc(S.installed || '')}">`)}</div>
+    <div class="frow">${F('Electricity price (p/kWh)', `<input name="import_rate" type="number" step="0.01" value="${esc(S.import_rate ?? '')}">`, 'What you’d pay to import')}${F('Export price (p/kWh)', `<input name="export_rate" type="number" step="0.01" value="${esc(S.export_rate ?? '')}">`, 'What you’re paid for export')}</div>
+    <div class="frow">${F('Saved before tracking (£)', `<input name="saved_before" type="number" step="1" value="${esc(S.saved_before ?? '')}" placeholder="0">`)}${F('Expected saving a year (£)', `<input name="expected_yearly" type="number" step="1" value="${esc(S.expected_yearly ?? '')}" placeholder="used until real months exist">`)}</div>
+    <div class="frow">${F('Paid for with', `<select name="debt"><option value="">—</option>${D.debts.map(d => `<option value="${esc(d.id)}" ${S.debt === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>`)}<div></div></div>
+    <div class="sheet-actions">${S.cost ? '<button class="btn danger" data-s="del">Remove</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      if (s === 'del') { if (confirm('Remove solar tracking and its months?')) { delete D.solar; closeSheet(); commit(); } return; }
+      for (const k of ['cost', 'import_rate', 'export_rate', 'saved_before', 'expected_yearly']) S[k] = val(k) === '' ? null : +val(k);
+      S.installed = val('installed') || null; S.debt = val('debt') || null;
+      closeSheet(); commit();
+    };
+  });
+}
+function solarMonth() {
+  const S = (D.solar ||= { entries: [] }); S.entries ||= [];
+  openSheet(`<h3>Solar month</h3>
+    <div class="frow">${F('Month', `<input name="month" type="month" value="${prevKey(today().slice(0, 7))}">`)}<div></div></div>
+    <div class="frow">${F('Generated (kWh)', `<input name="generated" type="number" step="0.1" inputmode="decimal">`)}${F('Exported (kWh)', `<input name="exported" type="number" step="0.1" inputmode="decimal">`)}</div>
+    <div class="frow">${F('Saving (£) <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="saving" type="number" step="0.01" placeholder="worked out from the rates">`)}<div></div></div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.querySelector('[name=month]').onchange = () => { const e = S.entries.find(x => x.month === val('month')); if (e) { el.querySelector('[name=generated]').value = e.generated; el.querySelector('[name=exported]').value = e.exported; el.querySelector('[name=saving]').value = e.saving ?? ''; } };
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      if (!val('month')) return toast('Pick the month');
+      S.entries = S.entries.filter(x => x.month !== val('month'));
+      S.entries.push({ month: val('month'), generated: +val('generated') || 0, exported: +val('exported') || 0, ...(val('saving') !== '' ? { saving: +val('saving') } : {}), source: 'manual' });
+      closeSheet(); commit();
+    };
+  });
+}
+
+// ---- retirement projection (on the Savings page)
+function retirementPart() {
+  const R = Core.retirementProjection(D);
+  if (R.needs) return `<h2>Retirement</h2><div class="card"><p class="sub" style="margin-top:0">See what your pensions could be worth when you retire, in today’s money.</p><button class="btn" data-act="retire-edit">Set it up</button></div>`;
+  const o = R.options, A = R.at_retirement;
+  return `<h2>Retirement at ${A.age}</h2>
+  <div class="grid g4">
+    <div class="card stat hero"><div class="label">Pension pot at ${A.age}</div><div class="value num">${money(A.pot)}</div><div class="hint">today’s money · ${R.years_to_go} years away</div></div>
+    <div class="card stat"><div class="label">Tax-free lump sum</div><div class="value num">${money(A.tax_free_lump)}</div><div class="hint">25% of the pot</div></div>
+    <div class="card stat"><div class="label">Income from the pot</div><div class="value num">${money(A.monthly_income)}<small class="sub">/mo</small></div><div class="hint">${o.drawdown}% a year, before tax</div></div>
+    <div class="card stat"><div class="label">With State Pension</div><div class="value num">${money(R.with_state_pension.monthly)}<small class="sub">/mo</small></div><div class="hint">from ${R.with_state_pension.from_age}</div></div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div class="head" style="margin-bottom:8px"><b class="note-hand" style="font-size:22px">Pot by age</b><button class="btn sm ghost" data-act="retire-edit">Assumptions</button></div>
+    ${lineChart([{ name: 'Pensions (SIPP + workplace)', color: 'var(--accent)', pts: R.pts.map(p => ({ x: p.age, y: p.pot })) }], { fmtX: (x) => 'age ' + x })}
+    ${R.milestones.length ? `<div class="kv">${R.milestones.map(m => `<div><div class="k">At ${m.age}</div><div class="v">${money(m.pot)}</div></div>`).join('')}</div>` : ''}
+    <p class="sub">${esc(R.note)} Paying in ${money(o.workplace_monthly)}/mo to the workplace pension${+o.sipp_monthly ? ` and ${money(+o.sipp_monthly)}/mo to the SIPP (+25% relief)` : ''}${+o.salary_growth ? `, rising ${o.salary_growth}% a year` : ''}.</p>
+  </div>`;
+}
+function retireEdit() {
+  const cur = { ...Core.retirementDefaults(D), ...(D.settings.retire || {}) };
+  const n = (k, label, step = 1, help = '') => F(label, `<input name="${k}" type="number" step="${step}" inputmode="decimal" value="${esc(cur[k] ?? '')}">`, help);
+  openSheet(`<h3>Retirement assumptions</h3>
+    <div class="frow">${n('birth_year', 'Year you were born')}${n('retire_age', 'Retire at age', 1, 'Pensions can be taken from 57 (from 2028)')}</div>
+    <div class="frow">${n('growth', 'Growth % a year', 0.5)}${n('inflation', 'Inflation % a year', 0.5, 'Figures are in today’s money')}</div>
+    <div class="frow">${n('workplace_monthly', 'Into workplace pension /mo (£)', 1, 'You + employer — from your latest payslip')}${n('sipp_monthly', 'Your SIPP payments /mo (£)', 1, 'Before the 25% tax relief')}</div>
+    <div class="frow">${n('salary_growth', 'Pay rises above inflation %', 0.5)}${n('drawdown', 'Take from the pot each year %', 0.5, '4% is a common rule of thumb')}</div>
+    <div class="frow">${n('state_pension', 'State Pension a year (£)', 1, 'Full new State Pension 2026/27: £12,548')}${n('state_pension_age', 'State Pension age', 1, '68 for people born after April 1978')}</div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      const R = {}; for (const k of ['birth_year', 'retire_age', 'growth', 'inflation', 'workplace_monthly', 'sipp_monthly', 'salary_growth', 'drawdown', 'state_pension', 'state_pension_age']) if (val(k) !== '') R[k] = +val(k);
+      if (!R.birth_year) return toast('Enter the year you were born');
+      D.settings.retire = R; closeSheet(); commit();
+    };
+  });
+}
+
+// ---- bank statement import
+function importStatement() {
+  openSheet(`<h3>Import a bank statement</h3>
+    <p class="sub" style="margin-top:-8px">Download a statement as <b>CSV</b> (or OFX) from Nationwide internet banking — or most UK banks — and pick it here. Nothing changes until you confirm.</p>
+    <label class="btn primary">Choose statement file<input type="file" id="stmt-file" accept=".csv,.ofx,.qfx,text/csv" hidden></label>
+    <div id="stmt-out" style="margin-top:14px"></div>`, (el) => {
+    $('#stmt-file', el).onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const buf = await f.arrayBuffer(); let text = new TextDecoder('utf-8').decode(buf);
+      if (text.includes('�')) text = new TextDecoder('windows-1252').decode(buf); // Nationwide's £ sign
+      let st; try { st = Core.parseStatement(text, f.name); } catch (err) { $('#stmt-out', el).innerHTML = `<p class="neg">${esc(err.message)}</p>`; return; }
+      reviewStatement(st);
+    };
+  });
+}
+function reviewStatement(st) {
+  const rows = Core.matchStatement(D, st.rows);
+  const M = rows.filter(r => r.status === 'match'), U = rows.filter(r => r.status === 'unplanned'), done = rows.filter(r => r.status === 'imported').length;
+  const cats = [...new Set(Object.values(D.payees).map(p => p.category))].sort();
+  const payeeOpts = (sel) => `<option value="">New payee…</option>${Object.entries(D.payees).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([c, p]) => `<option value="${esc(c)}" ${c === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}`;
+  sheet.className = 'wide';
+  openSheet(`<h3>${esc(st.file || 'Statement')}</h3>
+    <p class="sub" style="margin-top:-8px">${st.account ? esc(st.account) + ' · ' : ''}${rows.length} transactions${rows.length ? `, ${dLabel(rows[0].date)} – ${dLabel(rows[rows.length - 1].date)}` : ''}${done ? ` · ${done} already imported` : ''}</p>
+    <h4 style="margin:14px 0 6px">Matched to your bills (${M.length})</h4>
+    ${M.length ? `<div class="stmt">${M.map(r => `<label class="srow"><input type="checkbox" data-tick="${r.id}" ${r.confidence !== 'low' ? 'checked' : ''}>
+      <span><b>${esc(r.payment.name)}</b> <small class="sub">${dLabel(r.date)} · “${esc(r.description)}”${r.payment.paid ? ' · already ticked' : ''}</small>
+      ${r.changed ? `<br><small class="${r.diff > 0 ? 'neg' : 'pos'}">Planned ${money(r.payment.amount, { pence: true })}, went out ${money(Math.abs(r.amount), { pence: true })} (${r.diff > 0 ? '+' : '−'}${money(Math.abs(r.diff), { pence: true })})</small> <label class="mini"><input type="checkbox" data-upd="${r.id}" checked> use actual amount</label>` : ''}</span>
+      <b class="num ${r.amount > 0 ? 'pos' : ''}">${r.amount > 0 ? '+' : ''}${money(Math.abs(r.amount), { pence: true })}</b></label>`).join('')}</div>` : '<p class="sub">None.</p>'}
+    <h4 style="margin:18px 0 6px">Not in your plan (${U.length})</h4>
+    ${U.length ? `<p class="sub" style="margin:0 0 6px">Tick any you want added to the month as one-off payments.</p><div class="stmt">${U.map(r => `<div class="srow"><input type="checkbox" data-add="${r.id}" ${r.guess ? 'checked' : ''}>
+      <span><b>${esc(r.description || '—')}</b> <small class="sub">${dLabel(r.date)}</small><br>
+      <select data-payee="${r.id}" class="mini-sel">${payeeOpts(r.guess)}</select> <select data-cat="${r.id}" class="mini-sel">${cats.map(c => `<option ${c === (r.amount > 0 ? 'Income' : 'Other') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></span>
+      <b class="num ${r.amount > 0 ? 'pos' : ''}">${r.amount > 0 ? '+' : ''}${money(Math.abs(r.amount), { pence: true })}</b></div>`).join('')}</div>` : '<p class="sub">Nothing unplanned 👌</p>'}
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="apply">Apply</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      const q = (sel) => el.querySelector(sel);
+      const dec = rows.filter(r => r.status !== 'imported').map(r => {
+        if (r.status === 'match') return q(`[data-tick="${r.id}"]`).checked ? { id: r.id, action: 'tick', update_amount: !!q(`[data-upd="${r.id}"]`)?.checked } : { id: r.id, action: 'skip' };
+        return q(`[data-add="${r.id}"]`).checked ? { id: r.id, action: 'add', payee: q(`[data-payee="${r.id}"]`).value || null, category: q(`[data-cat="${r.id}"]`).value, name: r.description } : { id: r.id, action: 'skip' };
+      });
+      const res = Core.applyStatement(D, rows, dec);
+      closeSheet(); commit(); toast(`Ticked ${res.ticked}${res.updated ? ` (${res.updated} amounts updated)` : ''} · added ${res.added}`);
+    };
+  });
+}
+
+// ---- Trading 212 and Home Assistant settings cards
+async function fillIntegrations() {
+  const t = $('#t212-card'), h = $('#ha-card'); if (!t && !h) return;
+  try {
+    const [ts, hs] = await Promise.all([api('/api/t212').then(r => r.json()), api('/api/solar-ha').then(r => r.json())]);
+    if (t) t.innerHTML = ts.configured
+      ? `<p class="sub" style="margin-top:0">Connected (key ${esc(ts.keyHint)}). Last sync ${ago(ts.lastSync)}${ts.lastError ? ` · <span class="neg">${esc(ts.lastError)}</span>` : ''}. Syncs every 6 hours.</p><div class="row-btns"><button class="btn sm primary" data-act="t212-sync">Sync now</button><button class="btn sm" data-act="t212-setup">Change key</button><button class="btn sm ghost danger" data-act="t212-off">Disconnect</button></div>`
+      : `<p class="sub" style="margin-top:0">Keeps your Stocks ISA value, fund split, deposits (for the ISA allowance) and dividends up to date. The SIPP and Cash ISA aren’t in Trading 212’s API yet.</p><button class="btn sm primary" data-act="t212-setup">Connect</button>`;
+    if (h) h.innerHTML = hs.configured
+      ? `<p class="sub" style="margin-top:0">Reading <code>${esc(hs.generated)}</code>${hs.exported ? ` and <code>${esc(hs.exported)}</code>` : ''} hourly. ${hs.last ? `Last: ${Math.round(hs.last.g)} kWh generated in total, ${ago(hs.last.at)}.` : ''}${hs.lastError ? ` <span class="neg">${esc(hs.lastError)}</span>` : ''}</p><div class="row-btns"><button class="btn sm" data-act="ha-setup">Change</button><button class="btn sm ghost danger" data-act="ha-off">Disconnect</button></div>`
+      : `<p class="sub" style="margin-top:0">Fills in solar months automatically from your inverter’s lifetime kWh sensors.</p><button class="btn sm primary" data-act="ha-setup">Connect</button>`;
+  } catch {}
+}
+function t212Setup() {
+  const isas = (D.savings?.accounts || []).filter(a => a.type === 'stocks_isa');
+  openSheet(`<h3>Connect Trading 212</h3>
+    <p class="sub" style="margin-top:-8px">In the Trading 212 app: <b>Settings → API (Beta) → Generate API key</b> on your Stocks ISA. Give it read permissions only (Account data, Portfolio, History) — no trading. You can also restrict it to your server’s IP address.</p>
+    <div class="frow">${F('API key', `<input name="key" autocomplete="off">`)}${F('API secret', `<input name="secret" type="password" autocomplete="off">`)}</div>
+    <div class="frow">${F('Update this account', `<select name="account">${isas.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}<option value="">Create a new one</option></select>`)}<div></div></div>
+    <p class="sub">The key is stored on your server only, not in your budget data or backups.</p>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Connect & sync</button></div>`, (el) => {
+    el.onclick = async (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      const b = e.target.closest('button'); b.disabled = true; b.textContent = 'Syncing… (first sync can take a minute)';
+      const r = await api('/api/t212', { method: 'PUT', body: JSON.stringify({ key: val('key'), secret: val('secret'), account: val('account') || null }) }); const j = await r.json();
+      if (!r.ok) { b.disabled = false; b.textContent = 'Connect & sync'; return toast(j.error || 'Failed'); }
+      closeSheet(); toast(`Synced: ${money(j.value, { pence: true })}`); await refreshFromServer();
+    };
+  });
+}
+function haSetup() {
+  openSheet(`<h3>Connect Home Assistant</h3>
+    <p class="sub" style="margin-top:-8px">Your server reads two lifetime energy counters every hour and adds the difference to this month. Create a token in Home Assistant under <b>Profile → Security → Long-lived access tokens</b>.</p>
+    <div class="frow">${F('Home Assistant address', `<input name="url" placeholder="https://ha.example.com">`)}${F('Access token', `<input name="token" type="password" autocomplete="off" placeholder="unchanged if left empty">`)}</div>
+    <div class="frow">${F('Solar generated (total kWh)', `<input name="generated" placeholder="sensor.lux_solar_output_total">`)}${F('Exported to grid (total kWh)', `<input name="exported" placeholder="sensor.lux_power_to_grid_total">`)}</div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Connect</button></div>`, async (el) => {
+    try { const s = await (await api('/api/solar-ha')).json(); for (const k of ['url', 'generated', 'exported']) el.querySelector(`[name=${k}]`).value = s[k] || ''; } catch {}
+    el.onclick = async (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      const r = await api('/api/solar-ha', { method: 'PUT', body: JSON.stringify({ url: val('url'), token: val('token'), generated: val('generated'), exported: val('exported') }) }); const j = await r.json();
+      if (!r.ok) return toast(j.error || 'Failed');
+      closeSheet(); toast(`Connected: ${Math.round(j.generated_now)} kWh generated so far`); render();
+    };
+  });
 }
 
 // ---- savings & pensions
@@ -379,8 +621,9 @@ function vSavings() {
       ${v.last ? `<div class="sub" style="margin-top:8px">${v.estimated ? `Last balance ${money(+v.last.value, { pence: true })} on ${dLabel(v.last.date)}${v.last.estimate ? ' (rough)' : ''}${v.added ? ` · +${money(v.added, { pence: true })} paid in${a.fromPayslips ? ' from payslips' : ''}` : ''}${Math.abs(v.growth) >= 0.5 ? ` · ${v.growth >= 0 ? '+' : '−'}${money(Math.abs(v.growth))} assumed growth at ${g}%` : ''}`
         : v.change != null ? `<span class="${v.change >= 0 ? 'pos' : 'neg'}">${v.change >= 0 ? '+' : '−'}${money(Math.abs(v.change), { pence: true })}${v.change_pct != null ? ` (${v.change_pct >= 0 ? '+' : ''}${v.change_pct}%)` : ''}</span> since the balance before` : 'First balance recorded'}</div>` : `<div class="sub" style="margin-top:8px">No balance yet — add one.</div>`}
       ${holdingsBar(info.holdings, v.value)}
+      ${a.sync ? `<div class="sub" style="margin-top:8px">Synced with Trading 212 ${ago(a.sync.at)}${a.sync.invested ? ` · paid in ${money(Math.round(a.sync.invested))}, ${a.sync.gain >= 0 ? '+' : '−'}${money(Math.abs(Math.round(a.sync.gain)))} gain` : ''}${(() => { const dv = sum((a.dividends || []).filter(x => Core.taxYearOf(x.date) === Core.taxYearOf(t)).map(x => x.amount)); return dv ? ` · ${money(dv, { pence: true })} dividends this tax year` : ''; })()}</div>` : ''}
       ${spark(pts)}
-      <div class="row-btns" style="margin-top:12px"><button class="btn sm primary" data-act="sv-bal" data-id="${esc(a.id)}">Update balance</button><button class="btn sm" data-act="sv-add" data-id="${esc(a.id)}">${Core.isPension(a) && a.fromPayslips ? 'Add extra payment' : 'Add payment'}</button><button class="btn sm ghost" data-act="sv-edit" data-id="${esc(a.id)}">Edit</button></div>
+      <div class="row-btns" style="margin-top:12px"><button class="btn sm primary" data-act="sv-bal" data-id="${esc(a.id)}">Update balance</button><button class="btn sm" data-act="sv-add" data-id="${esc(a.id)}">${Core.isPension(a) && a.fromPayslips ? 'Add extra payment' : 'Add payment'}</button><button class="btn sm ghost" data-act="sv-edit" data-id="${esc(a.id)}">Edit</button>${a.sync ? `<button class="btn sm ghost" data-act="t212-sync">↻ Sync</button>` : ''}</div>
     </div>`;
   }).join('');
   const pensionPart = P ? (() => {
@@ -414,7 +657,8 @@ function vSavings() {
     ${isa.accounts.filter(x => x.paid_in).length ? `<div class="sub" style="margin-top:8px">${isa.accounts.filter(x => x.paid_in).map(x => `${esc(x.name)} ${money(x.paid_in)}`).join(' · ')}</div>` : `<div class="sub" style="margin-top:8px">Record payments into your ISAs with “Add payment” to track the allowance.</div>`}
     ${isa.over ? `<div class="neg" style="margin-top:6px"><b>Over the allowance by ${money(isa.used - isa.allowance)}</b></div>` : ''}
   </div>` : ''}
-  <div class="grid g2" style="margin-top:16px">${cards || `<div class="card taped" style="grid-column:1/-1;text-align:center"><div class="empty">No accounts yet.<br>Add your ISAs, pensions and savings to see everything in one place.</div><button class="btn primary" data-act="sv-edit">＋ Add account</button></div>`}</div>
+  <div class="grid g2" style="margin-top:16px" id="acct-grid">${cards || `<div class="card taped" style="grid-column:1/-1;text-align:center"><div class="empty">No accounts yet.<br>Add your ISAs, pensions and savings to see everything in one place.</div><button class="btn primary" data-act="sv-edit">＋ Add account</button></div>`}</div>
+  ${L.some(Core.isPension) ? retirementPart() : ''}
   ${pensionPart}`;
 }
 function editAccount(id) {
@@ -643,7 +887,7 @@ function vSettings() {
       <div class="head" style="margin-bottom:8px;align-items:center"><div><b style="font:600 20px var(--serif)">Reminders</b><div class="sub">Notifications on your phone for bills due, bills not yet ticked off, and payday.</div></div><div id="push-device" class="row-btns"></div></div>
       <div class="grid g2" style="gap:6px 24px">
         <div>
-          ${[['dueToday', 'Bills due today', 'with “Mark paid” and “Remind me tomorrow” buttons'], ['overdue', 'Not ticked off the day after', '“Did Octopus Energy £80 go out?”'], ['payday', 'Payday', 'and a nudge to upload your payslip'], ['weekly', 'Sunday summary', 'bills coming up in the next 7 days']].map(([k, l, h]) => `<label class="toggle" style="margin-bottom:10px"><input type="checkbox" data-notify="${k}" ${NS()[k] ? 'checked' : ''}><span><b>${l}</b><br><span class="sub">${h}</span></span></label>`).join('')}
+          ${[['dueToday', 'Bills due today', 'with “Mark paid” and “Remind me tomorrow” buttons'], ['overdue', 'Not ticked off the day after', '“Did Octopus Energy £80 go out?”'], ['payday', 'Payday', 'and a nudge to upload your payslip'], ['weekly', 'Sunday summary', 'bills coming up in the next 7 days'], ['baseRate', 'Bank of England rate changes', 'with what it means for your tracker mortgage']].map(([k, l, h]) => `<label class="toggle" style="margin-bottom:10px"><input type="checkbox" data-notify="${k}" ${NS()[k] ? 'checked' : ''}><span><b>${l}</b><br><span class="sub">${h}</span></span></label>`).join('')}
         </div>
         <div>
           <div class="field"><label>Send reminders at</label><input type="time" data-notify="time" value="${esc(NS().time)}" style="max-width:160px"><div class="help">Once a day, UK time</div></div>
@@ -653,6 +897,8 @@ function vSettings() {
         </div>
       </div>
     </div>
+    <div class="card"><b style="font:600 20px var(--serif)">Trading 212</b><div id="t212-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
+    <div class="card"><b style="font:600 20px var(--serif)">Home Assistant (solar)</b><div id="ha-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card">
       <b>Backup & export</b><p class="sub">The server also keeps the last 50 versions automatically (in the data volume, under <code>backups/</code>).</p>
       <div class="row-btns"><button class="btn" data-act="export">Download JSON</button><button class="btn" data-act="export-txt">Export as text (old format)</button><label class="btn">Import JSON<input type="file" id="import" accept=".json,application/json" hidden></label></div>
@@ -662,7 +908,7 @@ function vSettings() {
 }
 
 // ---------------------------------------------------------------- reminders (web push)
-const NOTIFY_DEFAULTS = { enabled: true, time: '09:00', dueToday: true, overdue: true, payday: true, weekly: true };
+const NOTIFY_DEFAULTS = { enabled: true, time: '09:00', dueToday: true, overdue: true, payday: true, weekly: true, baseRate: true };
 const NS = () => ({ ...NOTIFY_DEFAULTS, ...(D.settings.notify || {}) });
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1060,6 +1306,16 @@ document.addEventListener('click', async (e) => {
     case 'edit-debt': editDebt(el.dataset.id); break;
     case 'add-debt': editDebt(); break;
     case 'sv-edit': editAccount(el.dataset.id); break;
+    case 'whatif': whatIf(el.dataset.id); break;
+    case 'solar-edit': solarEdit(); break;
+    case 'solar-month': solarMonth(); break;
+    case 'retire-edit': retireEdit(); break;
+    case 'stmt': importStatement(); break;
+    case 't212-setup': t212Setup(); break;
+    case 'ha-setup': haSetup(); break;
+    case 't212-sync': { toast('Syncing with Trading 212…'); const r = await api('/api/t212/sync', { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Trading 212: ${money(j.value, { pence: true })}`); await refreshFromServer(); } break; }
+    case 't212-off': if (confirm('Disconnect Trading 212? The account and its history stay.')) { await api('/api/t212', { method: 'DELETE' }); fillIntegrations(); } break;
+    case 'ha-off': if (confirm('Disconnect Home Assistant? Months already recorded stay.')) { await api('/api/solar-ha', { method: 'DELETE' }); fillIntegrations(); } break;
     case 'sv-bal': editBalance(el.dataset.id); break;
     case 'sv-add': editContribution(el.dataset.id); break;
     case 'slip-year': slipYear = +el.dataset.y; render(); break;
