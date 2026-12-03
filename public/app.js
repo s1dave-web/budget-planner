@@ -1,0 +1,651 @@
+'use strict';
+/* Budget Planner front end — vanilla JS, no build step. */
+
+// ---------------------------------------------------------------- state
+let D = null;            // the budget document
+let REV = 0;             // server revision
+let view = 'overview', year = null, selKey = null;
+let saveTimer = null, saving = false, dirty = false;
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const main = $('#main');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 12);
+const sum = (a) => a.reduce((s, x) => s + (+x || 0), 0);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const CATS = { Income: '#2fbf86', Housing: '#5b7cfa', Utilities: '#14b8a6', Home: '#8b5cf6', Insurance: '#a855f7', Car: '#f59e0b', Entertainment: '#ec4899', Subscriptions: '#f472b6', Food: '#84cc16', Debt: '#ef5f4e', Savings: '#0ea5e9', Other: '#64748b' };
+
+// ---------------------------------------------------------------- money & dates
+function money(n, { sign = false, pence = null } = {}) {
+  n = +n || 0;
+  const p = pence ?? Math.abs(n % 1) > 0.004;
+  const s = Math.abs(n).toLocaleString('en-GB', { minimumFractionDigits: p ? 2 : 0, maximumFractionDigits: p ? 2 : 0 });
+  return (n < -0.004 ? '−' : sign && n > 0.004 ? '+' : '') + '£' + s;
+}
+const pad = (n) => String(n).padStart(2, '0');
+const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d || 1); };
+const today = () => iso(new Date());
+const daysIn = (y, m) => new Date(y, m, 0).getDate();
+const keyParts = (k) => k.split('-').map(Number);
+const nextKey = (k) => { const [y, m] = keyParts(k); return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`; };
+const prevKey = (k) => { const [y, m] = keyParts(k); return m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`; };
+const keyLabel = (k, long) => { const [y, m] = keyParts(k); return long ? `${MONTHS[m - 1]} ${y}` : MONTHS[m - 1]; };
+const fmtDate = (s, withDay = true) => { const d = parse(s); return `${withDay ? DAYS[d.getDay()] + ' ' : ''}${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10] || 'th');
+
+function defaultPayday(k) {
+  const [y, m] = keyParts(k);
+  const d = new Date(y, m - 1, Math.min(+D.settings.payday || 23, daysIn(y, m)));
+  if (d.getDay() === 6) d.setDate(d.getDate() - 1);
+  if (d.getDay() === 0) d.setDate(d.getDate() - 2);
+  return iso(d);
+}
+const periodStart = (k) => D.periods[k]?.payday || defaultPayday(k);
+const periodEnd = (k) => { const d = parse(periodStart(nextKey(k))); d.setDate(d.getDate() - 1); return iso(d); };
+const keys = () => Object.keys(D.periods).sort();
+const yearKeys = (y) => keys().filter(k => k.startsWith(y + '-'));
+const years = () => [...new Set(keys().map(k => +k.slice(0, 4)))];
+function currentKey() {
+  const t = today(), ks = keys();
+  let cur = ks[0];
+  for (const k of ks) if (periodStart(k) <= t) cur = k;
+  return cur;
+}
+
+// ---------------------------------------------------------------- payees & logos
+function payee(code) { return D.payees[code] || { name: code || 'Unknown', category: 'Other', logo: '' }; }
+const itemName = (it) => it.label || payee(it.payee).name;
+function initials(name) {
+  const w = String(name).split(/[^A-Za-z0-9]+/).filter(Boolean);
+  return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2)).toUpperCase();
+}
+function logo(p, size = '') {
+  const color = p.color || CATS[p.category] || CATS.Other;
+  const src = (p.logo || '').trim();
+  return `<div class="logo ${size}" style="background:${esc(color)}">${esc(initials(p.name))}${src ? `<img loading="lazy" alt="" src="/api/logo?src=${encodeURIComponent(src)}">` : ''}</div>`;
+}
+document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.logo')) e.target.remove(); }, true);
+function codeFromName(name) {
+  let base = String(name).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'PAYEE', code = base, i = 2;
+  while (D.payees[code]) code = base + i++;
+  return code;
+}
+
+// ---------------------------------------------------------------- totals
+function periodTotals(k) {
+  const its = D.periods[k]?.items || [];
+  const inc = sum(its.filter(i => i.kind === 'in').map(i => i.amount));
+  const out = sum(its.filter(i => i.kind === 'out').map(i => i.amount));
+  const paidOut = sum(its.filter(i => i.kind === 'out' && i.paid).map(i => i.amount));
+  return { inc, out, left: inc - out, paidOut, toPay: out - paidOut };
+}
+
+// ---------------------------------------------------------------- recurring generation
+function recurringFor(k) {
+  const start = periodStart(k), end = periodEnd(k), out = [];
+  const [, pm] = keyParts(k);
+  for (const r of D.recurring) {
+    const push = (date) => out.push({ id: uid(), date, payee: r.payee, amount: +r.amount, kind: r.kind || 'out', paid: false, note: '' });
+    if (r.day === 'payday') { if (r.freq === 'monthly' || (r.months || []).includes(pm)) push(start); continue; }
+    for (const kk of [k, nextKey(k)]) {
+      const [y, m] = keyParts(kk);
+      if (r.freq !== 'monthly' && !(r.months || []).includes(m)) continue;
+      const day = r.day === 'last' ? daysIn(y, m) : Math.min(+r.day || 1, daysIn(y, m));
+      const date = `${y}-${pad(m)}-${pad(day)}`;
+      if (date >= start && date <= end) push(date);
+    }
+  }
+  return out;
+}
+function fillFromRecurring(k) {
+  const p = D.periods[k];
+  const have = new Set(p.items.map(i => i.payee + '|' + i.kind));
+  const add = recurringFor(k).filter(i => !have.has(i.payee + '|' + i.kind));
+  p.items.push(...add);
+  return add.length;
+}
+
+// ---------------------------------------------------------------- debts
+function simulateDebt(d, { paidOnly = false } = {}) {
+  let bal = +d.balance || 0, key = d.asOf || keys()[0], interest = 0;
+  const r = (+d.apr || 0) / 1200, t = today(), pts = [{ key: prevKey(key), bal }];
+  let payoff = null;
+  for (let i = 0; i < 720 && bal > 0.005; i++) {
+    const p = D.periods[key];
+    if (paidOnly && periodStart(key) > t) break;
+    let pay;
+    if (d.payee && p) pay = sum(p.items.filter(it => it.payee === d.payee && it.kind === 'out' && (!paidOnly || it.paid)).map(it => it.amount));
+    else pay = +d.payment || 0;
+    const int = bal * r; interest += int;
+    bal = Math.max(0, bal + int - pay);
+    pts.push({ key, bal });
+    if (bal <= 0.005) payoff = key;
+    key = nextKey(key);
+  }
+  return { pts, bal, interest, payoff, never: bal > 0.005 && !paidOnly };
+}
+function debtStats(d) {
+  const full = simulateDebt(d), now = simulateDebt(d, { paidOnly: true });
+  const endOf = (y) => { const pt = [...full.pts].reverse().find(p => p.key <= `${y}-12`); return pt ? pt.bal : +d.balance; };
+  return { full, now: now.bal, endOf };
+}
+
+// ---------------------------------------------------------------- pay calculator
+function calcPay(p) {
+  const R = p.rates, s = +p.salary || 0, ben = +p.benefits || 0, pen = s * (+p.pensionPct || 0) / 100;
+  let taxPay = s, niPay = s, penFromPay = pen, ext = 0;
+  if (p.pensionType === 'sacrifice') { taxPay = s - pen; niPay = s - pen; }
+  else if (p.pensionType === 'netpay') { taxPay = s - pen; }
+  else { penFromPay = pen * 0.8; ext = pen; } // relief at source: % is the gross contribution
+  const income = taxPay + ben;
+  let allow = +p.allowance || 0;
+  if (income - ext > R.taperFrom) allow = Math.max(0, allow - (income - ext - R.taperFrom) / 2);
+  const taxable = Math.max(0, income - allow), b1 = R.basicLimit + ext, b2 = R.higherLimit + ext;
+  const tax = Math.min(taxable, b1) * R.basic / 100 + Math.max(0, Math.min(taxable, b2) - b1) * R.higher / 100 + Math.max(0, taxable - b2) * R.additional / 100;
+  const ni = Math.max(0, Math.min(niPay, R.niUEL) - R.niPT) * R.niMain / 100 + Math.max(0, niPay - R.niUEL) * R.niUpper / 100;
+  const other = +p.otherDeductions || 0;
+  const take = s - penFromPay - tax - ni - other;
+  return { s, ben, pen, penFromPay, tax, ni, other, take, allow, taxable };
+}
+
+// ---------------------------------------------------------------- sync
+const syncEl = $('#sync');
+function setSync(t, err) { syncEl.textContent = t; syncEl.classList.toggle('err', !!err); }
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2600); }
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (r.status === 401) { showLogin(); throw new Error('auth'); }
+  return r;
+}
+async function load() {
+  const r = await api('/api/data');
+  const j = await r.json();
+  D = j.data; REV = j.rev;
+  setSync(j.savedAt ? 'Saved ' + new Date(j.savedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : 'Loaded');
+}
+function commit() { dirty = true; render(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); setSync('Saving…'); }
+async function save() {
+  if (saving) { saveTimer = setTimeout(save, 300); return; }
+  saving = true;
+  try {
+    const r = await api('/api/data', { method: 'PUT', body: JSON.stringify({ rev: REV, data: D }) });
+    if (r.status === 409) { const j = await r.json(); D = j.data; REV = j.rev; dirty = false; render(); toast('Changed on another device — reloaded the latest copy'); setSync('Reloaded'); }
+    else if (r.ok) { const j = await r.json(); REV = j.rev; dirty = false; setSync('Saved ✓'); }
+    else throw new Error(r.status);
+  } catch (e) {
+    if (e.message !== 'auth') { setSync('Offline — retrying', true); saveTimer = setTimeout(save, 5000); }
+  } finally { saving = false; }
+}
+async function pull() {
+  if (document.visibilityState !== 'visible' || dirty || saving || !D || !wrap.hidden || document.activeElement?.matches('input,select')) return;
+  try { const r = await api('/api/data'); const j = await r.json(); if (j.rev !== REV && !dirty) { D = j.data; REV = j.rev; render(); toast('Updated with the latest changes'); } } catch {}
+}
+document.addEventListener('visibilitychange', pull);
+setInterval(pull, 20000);
+
+// ---------------------------------------------------------------- rendering
+function go(v) { view = v; location.hash = v; render(); window.scrollTo(0, 0); }
+function render() {
+  $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === view));
+  const fn = { overview: vOverview, month: vMonth, bills: vBills, debts: vDebts, pay: vPay, settings: vSettings }[view] || vOverview;
+  main.innerHTML = fn();
+  if (view === 'month') $('.chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  if (view === 'pay') payLive();
+}
+const yearSeg = () => `<div class="seg">${years().filter(y => yearKeys(y).length > 1 || y === year).map(y => `<button data-act="year" data-y="${y}" class="${y === year ? 'on' : ''}">${y}</button>`).join('')}</div>`;
+
+// ---- overview
+function vOverview() {
+  const ks = yearKeys(year), T = ks.map(k => ({ k, ...periodTotals(k) }));
+  const inc = sum(T.map(t => t.inc)), out = sum(T.map(t => t.out)), left = inc - out, paid = sum(T.map(t => t.paidOut));
+  const t = today();
+  const upcoming = keys().flatMap(k => D.periods[k].items.map(i => ({ ...i, k }))).filter(i => i.kind === 'out' && !i.paid && i.date >= t).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 7);
+  const cats = {};
+  for (const k of ks) for (const i of D.periods[k].items) if (i.kind === 'out') { const c = payee(i.payee).category || 'Other'; cats[c] = (cats[c] || 0) + i.amount; }
+  const catList = Object.entries(cats).sort((a, b) => b[1] - a[1]), catMax = catList[0]?.[1] || 1;
+  const debtNow = sum(D.debts.map(d => debtStats(d).now)), debtEnd = sum(D.debts.map(d => debtStats(d).endOf(year)));
+  return `
+  <div class="head"><div><h1>${year} overview</h1><div class="sub">${ks.length} pay periods planned</div></div>${yearSeg()}</div>
+  <div class="grid g3">
+    <div class="card stat hero"><div class="label">Left over this year</div><div class="value ${left >= 0 ? 'pos' : 'neg'} num">${money(left)}</div><div class="hint">${money(ks.length ? left / ks.length : 0)} a month on average</div></div>
+    <div class="card stat"><div class="label">Money in</div><div class="value num">${money(inc)}</div><div class="hint">Salary & other income</div></div>
+    <div class="card stat"><div class="label">Money out</div><div class="value num">${money(out)}</div><div class="hint">${money(paid)} paid so far · ${out ? Math.round(paid / out * 100) : 0}%</div></div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div class="head" style="margin-bottom:8px"><b>Month by month</b><div class="legend"><span><i style="background:var(--in)"></i>In</span><span><i style="background:var(--out)"></i>Out</span></div></div>
+    ${barChart(T)}
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div><h2>Coming up</h2><div class="list">${upcoming.length ? upcoming.map(i => itemRow(i, i.k)).join('') : '<div class="empty">Nothing due 🎉</div>'}</div></div>
+    <div><h2>Where it goes in ${year}</h2><div class="card">${catList.map(([c, v]) => `<div class="cat-row"><span>${esc(c)}</span><div class="bar"><i style="width:${v / catMax * 100}%;background:${CATS[c] || CATS.Other}"></i></div><span class="amt num">${money(v)}</span></div>`).join('') || '<div class="empty">No outgoings yet</div>'}</div>
+      <h2>Debt</h2><div class="card grid g3" data-act="nav" data-v="debts" style="cursor:pointer">
+        <div class="stat"><div class="label">Now</div><div class="value num">${money(Math.round(debtNow))}</div></div>
+        <div class="stat"><div class="label">End of ${year}</div><div class="value num pos">${money(Math.round(debtEnd))}</div><div class="hint">${money(Math.round(debtNow - debtEnd))} cleared</div></div>
+      </div>
+    </div>
+  </div>`;
+}
+function barChart(T) {
+  const narrow = window.innerWidth < 600, W = narrow ? 380 : 760, H = narrow ? 230 : 250, L = narrow ? 34 : 46, B = 28, top = 18, n = Math.max(T.length, 1);
+  const max = Math.max(1, ...T.map(t => Math.max(t.inc, t.out)));
+  const step = Math.pow(10, Math.floor(Math.log10(max))) / 2, ymax = Math.ceil(max / step) * step;
+  const y = (v) => top + (H - top - B) * (1 - v / ymax), gw = (W - L) / n, bw = Math.min(22, gw / 3.2);
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Income and outgoings per month">`;
+  for (let v = 0; v <= ymax + 0.1; v += ymax / 4) s += `<line class="grid" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? '£' + (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'k' : '£' + v}</text>`;
+  T.forEach((t, i) => {
+    const cx = L + gw * i + gw / 2;
+    s += `<rect class="bin" x="${cx - bw - 1.5}" y="${y(t.inc)}" width="${bw}" height="${y(0) - y(t.inc)}" rx="4"/>`;
+    s += `<rect class="bout" x="${cx + 1.5}" y="${y(t.out)}" width="${bw}" height="${y(0) - y(t.out)}" rx="4"/>`;
+    s += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${narrow ? keyLabel(t.k)[0] : keyLabel(t.k)}</text>`;
+    if (!narrow) s += `<text x="${cx}" y="${y(Math.max(t.inc, t.out)) - 5}" text-anchor="middle" style="font-weight:650;fill:${t.left >= 0 ? 'var(--in)' : 'var(--out)'}">${money(Math.round(t.left))}</text>`;
+    s += `<rect class="hot" data-act="goto" data-k="${t.k}" x="${L + gw * i}" y="0" width="${gw}" height="${H}"><title>${keyLabel(t.k, true)}: in ${money(t.inc)}, out ${money(t.out)}, left ${money(t.left)}</title></rect>`;
+  });
+  return s + '</svg>';
+}
+function itemRow(i, k) {
+  const p = payee(i.payee);
+  const desc = [fmtDate(i.date), p.category, i.note].filter(Boolean).map(esc).join(' · ');
+  return `<div class="item ${i.paid ? 'paid' : ''}" data-act="edit-item" data-k="${k}" data-id="${i.id}">
+    ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))}</div><div class="desc">${desc}</div></div>
+    <div class="amt num ${i.kind === 'in' ? 'pos' : ''}">${i.kind === 'in' ? '+' : ''}${money(i.amount)}</div>
+    <button class="check ${i.paid ? 'on' : ''}" data-act="toggle-paid" data-k="${k}" data-id="${i.id}" aria-label="${i.kind === 'in' ? 'Received' : 'Paid'}"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+  </div>`;
+}
+
+// ---- month
+function vMonth() {
+  if (!D.periods[selKey]) selKey = currentKey();
+  const k = selKey, p = D.periods[k], T = periodTotals(k), cur = currentKey();
+  const chips = keys().map(kk => { const t = periodTotals(kk); return `<button class="chip ${kk === k ? 'on' : ''} ${kk === cur ? 'now' : ''}" data-act="goto" data-k="${kk}"><b>${keyLabel(kk)} ${kk.slice(2, 4)}</b><small class="num">${money(Math.round(t.left))}</small></button>`; }).join('');
+  const items = [...p.items].sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'in' ? -1 : 1));
+  let list = '', last = '';
+  for (const i of items) { if (i.date !== last) { list += `<div class="daysep">${fmtDate(i.date)}</div>`; last = i.date; } list += itemRow(i, k); }
+  return `
+  <div class="head"><div><h1>${keyLabel(k, true)}</h1><div class="sub">Pay period ${fmtDate(periodStart(k), false)} – ${fmtDate(periodEnd(k), false)} · <a href="#" data-act="edit-payday">payday ${fmtDate(periodStart(k))}</a></div></div>
+    <div class="row-btns"><button class="btn sm" data-act="fill">↻ Add missing bills</button><button class="btn sm" data-act="all-paid">✓ Mark all paid</button><button class="btn sm ghost danger" data-act="del-period">Delete</button></div></div>
+  <div class="chips">${chips}<button class="chip" data-act="new-period"><b>＋</b><small>Next month</small></button></div>
+  <div class="grid g3">
+    <div class="card stat"><div class="label">In</div><div class="value num pos">${money(T.inc)}</div></div>
+    <div class="card stat"><div class="label">Out</div><div class="value num">${money(T.out)}</div><div class="bar" style="margin-top:10px"><i style="width:${T.out ? T.paidOut / T.out * 100 : 0}%"></i></div><div class="hint">${money(T.paidOut)} paid · ${money(T.toPay)} to go</div></div>
+    <div class="card stat hero"><div class="label">Left over</div><div class="value num ${T.left >= 0 ? 'pos' : 'neg'}">${money(T.left)}</div></div>
+  </div>
+  <h2>Payments</h2>
+  <div class="list">${list || '<div class="empty">No items yet — tap “Add missing bills” to fill from your recurring bills.</div>'}</div>
+  <button class="fab" data-act="add-item" aria-label="Add item">+</button>`;
+}
+
+// ---- bills
+function schedule(r) {
+  const day = r.day === 'payday' ? 'on payday' : r.day === 'last' ? 'last day' : 'on the ' + ordinal(+r.day);
+  if (r.freq === 'monthly') return `Monthly · ${day}`;
+  const ms = (r.months || []).map(m => MONTHS[m - 1]).join(', ');
+  return `${r.freq === 'quarterly' ? 'Quarterly' : 'Yearly'} · ${ms || '—'} · ${day}`;
+}
+const perYear = (r) => +r.amount * (r.freq === 'monthly' ? 12 : (r.months || []).length);
+function vBills() {
+  const R = D.recurring, outR = R.filter(r => (r.kind || 'out') === 'out');
+  const monthly = sum(outR.filter(r => r.freq === 'monthly').map(r => r.amount));
+  const yearly = sum(outR.map(perYear)), incYear = sum(R.filter(r => r.kind === 'in').map(perYear));
+  const row = (r) => { const p = payee(r.payee); return `<div class="item" data-act="edit-rec" data-id="${r.id}">${logo(p)}<div class="meta"><div class="name">${esc(p.name)}</div><div class="desc">${esc(schedule(r))}</div></div><div style="text-align:right"><div class="amt num ${r.kind === 'in' ? 'pos' : ''}">${money(r.amount)}</div><div class="desc num">${money(perYear(r))}/yr</div></div></div>`; };
+  const section = (title, list) => list.length ? `<h2>${title}</h2><div class="list">${list.map(row).join('')}</div>` : '';
+  const used = new Set([...R.map(r => r.payee), ...D.debts.map(d => d.payee)]);
+  const others = Object.entries(D.payees).filter(([c]) => !used.has(c));
+  return `
+  <div class="head"><div><h1>Recurring bills</h1><div class="sub">These fill each new month automatically. Prices change? Edit here and tick “update future months”.</div></div><button class="btn primary" data-act="add-rec">＋ Add bill</button></div>
+  <div class="grid g3">
+    <div class="card stat"><div class="label">Every month</div><div class="value num">${money(monthly)}</div><div class="hint">Fixed monthly bills</div></div>
+    <div class="card stat"><div class="label">Per year, all bills</div><div class="value num">${money(yearly)}</div><div class="hint">${money(yearly / 12)} a month on average</div></div>
+    <div class="card stat"><div class="label">Set aside for yearly bills</div><div class="value num">${money(sum(outR.filter(r => r.freq !== 'monthly').map(perYear)) / 12)}</div><div class="hint">per month to cover the one-offs</div></div>
+  </div>
+  ${section('Income', R.filter(r => r.kind === 'in'))}
+  ${section('Monthly', outR.filter(r => r.freq === 'monthly').sort((a, b) => b.amount - a.amount))}
+  ${section('Quarterly', outR.filter(r => r.freq === 'quarterly'))}
+  ${section('Yearly', outR.filter(r => r.freq === 'annual').sort((a, b) => (a.months[0] || 0) - (b.months[0] || 0)))}
+  ${others.length ? `<h2>Other payees</h2><div class="list">${others.map(([c, p]) => `<div class="item" data-act="edit-payee" data-code="${esc(c)}">${logo(p)}<div class="meta"><div class="name">${esc(p.name)}</div><div class="desc">${esc(p.category)} · ${esc(c)}</div></div></div>`).join('')}</div>` : ''}
+  <p class="sub" style="margin-top:14px">Income total from recurring: ${money(incYear)}/yr.</p>`;
+}
+
+// ---- debts
+function vDebts() {
+  const S = D.debts.map(d => ({ d, ...debtStats(d) }));
+  const now = sum(S.map(s => s.now)), end = sum(S.map(s => s.endOf(year)));
+  const free = S.every(s => s.full.payoff) ? S.map(s => s.full.payoff).sort().pop() : null;
+  const cards = S.map(({ d, full, now }) => {
+    const p = { name: d.name, logo: d.logo || payee(d.payee).logo, category: 'Debt' };
+    const start = +d.balance || 0, done = start ? 1 - now / start : 1;
+    const months = full.payoff ? full.pts.length - 1 : null;
+    return `<div class="card debt" data-act="edit-debt" data-id="${esc(d.id)}" style="cursor:pointer">
+      <div class="top">${logo(p, 'lg')}<div style="flex:1"><b>${esc(d.name)}</b><div class="sub">${d.apr ? d.apr + '% APR' : 'Interest free'} · ${money(d.payment)}/mo${d.payee ? ' · tracks ' + esc(payee(d.payee).name) : ''}</div></div><div style="text-align:right"><div class="stat"><div class="value num" style="font-size:24px">${money(Math.round(now))}</div></div></div></div>
+      <div class="bar" style="margin-top:14px"><i style="width:${Math.max(0, Math.min(100, done * 100))}%"></i></div>
+      <div class="kv">
+        <div><div class="k">Paid off by</div><div class="v">${full.payoff ? keyLabel(full.payoff, true) : '<span class="neg">Never at this rate</span>'}</div></div>
+        <div><div class="k">Months to go</div><div class="v">${months ?? '—'}${d.months ? ` <span class="sub">(you noted ${d.months})</span>` : ''}</div></div>
+        <div><div class="k">Interest to pay</div><div class="v">${money(Math.round(full.interest))}</div></div>
+        <div><div class="k">End of ${year}</div><div class="v">${money(Math.round(debtStats(d).endOf(year)))}</div></div>
+      </div>
+      ${spark(full.pts)}
+    </div>`;
+  }).join('');
+  return `
+  <div class="head"><div><h1>Debts</h1><div class="sub">Balances drop as you tick payments off in Months.</div></div><div class="row-btns">${yearSeg()}<button class="btn primary" data-act="add-debt">＋ Add debt</button></div></div>
+  <div class="grid g3">
+    <div class="card stat"><div class="label">Owed now</div><div class="value num">${money(Math.round(now))}</div></div>
+    <div class="card stat"><div class="label">End of ${year}</div><div class="value num pos">${money(Math.round(end))}</div><div class="hint">${money(Math.round(now - end))} cleared</div></div>
+    <div class="card stat hero"><div class="label">Debt free</div><div class="value">${free ? keyLabel(free, true) : '—'}</div></div>
+  </div>
+  <div class="grid g2" style="margin-top:14px">${cards || '<div class="empty">No debts 🎉</div>'}</div>`;
+}
+function spark(pts) {
+  if (pts.length < 2) return '';
+  const W = 300, H = 60, max = Math.max(...pts.map(p => p.bal)) || 1;
+  const xy = pts.map((p, i) => [i / (pts.length - 1) * W, 4 + (H - 8) * (1 - p.bal / max)]);
+  const line = xy.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="a" d="${line}L${W} ${H}L0 ${H}Z"/><path class="l" d="${line}" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+// ---- pay
+function vPay() {
+  const p = D.pay, R = p.rates;
+  const num = (n, l, v, help = '', step = 'any') => `<div class="field"><label>${l}</label><input type="number" inputmode="decimal" step="${step}" name="${n}" value="${esc(v)}">${help ? `<div class="help">${help}</div>` : ''}</div>`;
+  return `
+  <div class="head"><div><h1>Take-home pay</h1><div class="sub">UK PAYE estimate (England, Wales & NI bands). Rates editable below.</div></div></div>
+  <div class="grid g2">
+    <div class="card" id="payform">
+      <div class="frow">${num('salary', 'Annual salary', p.salary)}${num('benefits', 'Taxable benefits (P11D)', p.benefits, 'Taxed but not paid as cash')}</div>
+      <div class="frow">${num('pensionPct', 'Pension %', p.pensionPct)}
+        <div class="field"><label>Pension type</label><select name="pensionType">${[['sacrifice', 'Salary sacrifice'], ['netpay', 'Net pay'], ['ras', 'Relief at source']].map(([v, l]) => `<option value="${v}" ${p.pensionType === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+      <div class="frow">${num('allowance', 'Tax-free allowance', p.allowance, 'Tax code × 10 (e.g. 1285L → 12,850)')}${num('otherDeductions', 'Other deductions / yr', p.otherDeductions, 'Student loan, union, etc.')}</div>
+      <details><summary class="sub" style="cursor:pointer">Tax & NI rates (2027/28 defaults)</summary><div style="margin-top:12px">
+        <div class="frow">${num('r.basicLimit', 'Basic band (taxable £)', R.basicLimit)}${num('r.higherLimit', 'Additional rate from', R.higherLimit)}</div>
+        <div class="frow">${num('r.basic', 'Basic %', R.basic)}${num('r.higher', 'Higher %', R.higher)}</div>
+        <div class="frow">${num('r.additional', 'Additional %', R.additional)}${num('r.taperFrom', 'Allowance taper from', R.taperFrom)}</div>
+        <div class="frow">${num('r.niPT', 'NI primary threshold', R.niPT)}${num('r.niUEL', 'NI upper limit', R.niUEL)}</div>
+        <div class="frow">${num('r.niMain', 'NI main %', R.niMain)}${num('r.niUpper', 'NI upper %', R.niUpper)}</div>
+      </div></details>
+    </div>
+    <div class="card" id="payout"></div>
+  </div>`;
+}
+function payLive() {
+  const out = $('#payout'); if (!out) return;
+  const c = calcPay(D.pay), m = (v) => money(v / 12, { pence: true });
+  const planned = yearKeys(year).flatMap(k => D.periods[k].items.filter(i => i.payee === 'SALARY'));
+  const avg = planned.length ? sum(planned.map(i => i.amount)) / planned.length : 0;
+  const diff = avg - c.take / 12;
+  out.innerHTML = `
+    <div class="stat hero card" style="margin:-18px -18px 16px;border:0;border-radius:var(--radius) var(--radius) 0 0"><div class="label">Estimated take-home</div><div class="value num pos">${m(c.take)}<span class="sub" style="font-size:15px"> / month</span></div><div class="hint">${money(c.take, { pence: true })} a year · tax code ≈ ${Math.floor(c.allow / 10)}L</div></div>
+    <table class="ptable"><tr><th></th><th>Year</th><th>Month</th></tr>
+      <tr><td>Salary</td><td>${money(c.s, { pence: true })}</td><td>${m(c.s)}</td></tr>
+      <tr><td>Pension${D.pay.pensionType === 'ras' ? ' (net)' : ''}</td><td>−${money(c.penFromPay, { pence: true })}</td><td>−${m(c.penFromPay)}</td></tr>
+      <tr><td>Income tax</td><td>−${money(c.tax, { pence: true })}</td><td>−${m(c.tax)}</td></tr>
+      <tr><td>National Insurance</td><td>−${money(c.ni, { pence: true })}</td><td>−${m(c.ni)}</td></tr>
+      ${c.other ? `<tr><td>Other</td><td>−${money(c.other, { pence: true })}</td><td>−${m(c.other)}</td></tr>` : ''}
+      <tr class="total"><td>Take-home</td><td class="pos">${money(c.take, { pence: true })}</td><td class="pos">${m(c.take)}</td></tr>
+    </table>
+    <p class="sub">Pension going in: <b>${money(c.pen, { pence: true })}</b>/yr. Taxable income after allowance: ${money(c.taxable)}. Deductions are ${c.s ? Math.round((c.s - c.take) / c.s * 100) : 0}% of salary.</p>
+    ${avg ? `<p class="sub">Your ${year} plan averages <b>${money(Math.round(avg))}</b>/month from salary — ${money(Math.abs(Math.round(diff)))} ${diff >= 0 ? 'more' : 'less'} than this estimate${Math.abs(diff) > 100 ? ' (overtime, allowances, or a salary figure that needs updating?)' : ''}.</p>` : ''}
+    <button class="btn sm" data-act="use-pay">Use ${m(c.take)} as the recurring salary</button>`;
+}
+
+// ---- settings
+function vSettings() {
+  const th = D.settings.theme || 'auto';
+  return `
+  <div class="head"><h1>Settings</h1></div>
+  <div class="grid g2">
+    <div class="card">
+      <div class="field"><label>Theme</label><div class="seg">${['auto', 'light', 'dark'].map(t => `<button data-act="theme" data-t="${t}" class="${th === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
+      <div class="field"><label>Usual payday (day of month)</label><input type="number" min="1" max="31" id="set-payday" value="${esc(D.settings.payday)}"><div class="help">Used for new months. Weekend paydays move to the Friday before.</div></div>
+    </div>
+    <div class="card">
+      <b>Backup & export</b><p class="sub">The server also keeps the last 50 versions automatically (in the data volume, under <code>backups/</code>).</p>
+      <div class="row-btns"><button class="btn" data-act="export">Download JSON</button><button class="btn" data-act="export-txt">Export as text (old format)</button><label class="btn">Import JSON<input type="file" id="import" accept=".json,application/json" hidden></label></div>
+      <div class="row-btns" style="margin-top:18px"><button class="btn danger" data-act="logout">Log out</button></div>
+    </div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------- sheets (edit dialogs)
+const wrap = $('#sheet-wrap'), sheet = $('#sheet');
+function openSheet(html, mount) { sheet.innerHTML = html; wrap.hidden = false; mount?.(sheet); setTimeout(() => sheet.querySelector('input:not([type=checkbox]),select')?.focus({ preventScroll: true }), 50); }
+function closeSheet() { wrap.hidden = true; sheet.innerHTML = ''; }
+wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) closeSheet(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wrap.hidden) closeSheet(); });
+const F = (label, input, help = '') => `<div class="field"><label>${label}</label>${input}${help ? `<div class="help">${help}</div>` : ''}</div>`;
+const val = (n) => sheet.querySelector(`[name="${n}"]`)?.value ?? '';
+const payeeOptions = (sel, kind) => {
+  const list = Object.entries(D.payees).sort((a, b) => a[1].name.localeCompare(b[1].name));
+  return list.map(([c, p]) => `<option value="${esc(c)}" ${c === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('') + `<option value="__new" ${sel === '__new' ? 'selected' : ''}>＋ New payee…</option>`;
+};
+const catOptions = (sel) => Object.keys(CATS).map(c => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
+const payeeFields = (p) => `
+  <div class="frow">${F('Name', `<input name="pname" value="${esc(p.name)}">`)}${F('Category', `<select name="pcat">${catOptions(p.category)}</select>`)}</div>
+  ${F('Logo', `<div style="display:flex;gap:10px;align-items:center"><span id="logo-prev">${logo(p)}</span><input name="plogo" value="${esc(p.logo || '')}" placeholder="e.g. octopus.energy"></div>`, 'Company website (e.g. octopus.energy, bt.com) or a direct https:// image link')}`;
+function mountPayeeLive(el, getBase) {
+  const upd = () => { $('#logo-prev', el).innerHTML = logo({ ...getBase(), name: val('pname') || '?', category: val('pcat'), logo: cleanLogo(val('plogo')) }); };
+  let t; ['pname', 'pcat', 'plogo'].forEach(n => el.querySelector(`[name="${n}"]`)?.addEventListener('input', () => { clearTimeout(t); t = setTimeout(upd, 400); }));
+}
+function cleanLogo(raw) {
+  raw = String(raw || '').trim();
+  if (/^https:\/\//i.test(raw) && /\.(png|jpe?g|svg|webp|ico|gif)(\?|$)/i.test(raw)) return raw;
+  return raw.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/.*$/, '').toLowerCase();
+}
+function savePayeeFields(code) {
+  const p = D.payees[code] || (D.payees[code] = {});
+  p.name = val('pname').trim() || code; p.category = val('pcat'); p.logo = cleanLogo(val('plogo'));
+}
+function resolvePayee(selName, kind) {
+  let code = val(selName);
+  if (code === '__new') { code = codeFromName(val('pname') || 'Payee'); D.payees[code] = { name: '', category: kind === 'in' ? 'Income' : 'Other', logo: '' }; }
+  savePayeeFields(code);
+  return code;
+}
+function payeeSelectMount(el, selName) {
+  const s = el.querySelector(`[name="${selName}"]`);
+  s.addEventListener('change', () => {
+    const p = s.value === '__new' ? { name: '', category: 'Other', logo: '' } : payee(s.value);
+    el.querySelector('[name=pname]').value = p.name; el.querySelector('[name=pcat]').value = p.category || 'Other'; el.querySelector('[name=plogo]').value = p.logo || '';
+    $('#logo-prev', el).innerHTML = logo({ ...p, name: p.name || '?' });
+  });
+}
+
+function editItem(k, id) {
+  const p = D.periods[k], it = id ? p.items.find(i => i.id === id) : { id: uid(), date: periodStart(k), payee: Object.keys(D.payees)[0], amount: 0, kind: 'out', paid: false, note: '' };
+  const py = payee(it.payee);
+  openSheet(`<h3>${id ? 'Edit payment' : 'Add payment'}</h3>
+    ${F('Payee', `<select name="payee">${payeeOptions(it.payee)}</select>`)}
+    ${payeeFields(py)}
+    <div class="frow">${F('Amount (£)', `<input name="amount" type="number" step="0.01" inputmode="decimal" value="${esc(it.amount)}">`)}${F('Date', `<input name="date" type="date" value="${esc(it.date)}">`)}</div>
+    <div class="frow">${F('Type', `<select name="kind"><option value="out" ${it.kind === 'out' ? 'selected' : ''}>Money out</option><option value="in" ${it.kind === 'in' ? 'selected' : ''}>Money in</option></select>`)}${F('Note', `<input name="note" value="${esc(it.note || '')}" placeholder="optional">`)}</div>
+    <label class="toggle"><input type="checkbox" name="paid" ${it.paid ? 'checked' : ''}> ${it.kind === 'in' ? 'Received' : 'Paid'}</label>
+    <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`,
+  (el) => {
+    payeeSelectMount(el, 'payee'); mountPayeeLive(el, () => ({}));
+    el.onclick = (e) => {
+      const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+      if (a === 'cancel') return closeSheet();
+      if (a === 'del') { if (confirm('Delete this payment?')) { p.items = p.items.filter(i => i.id !== id); closeSheet(); commit(); } return; }
+      it.payee = resolvePayee('payee', val('kind')); it.amount = +val('amount') || 0; it.date = val('date') || it.date; it.kind = val('kind'); it.note = val('note').trim();
+      it.paid = sheet.querySelector('[name=paid]').checked;
+      if (!id) p.items.push(it);
+      closeSheet(); commit();
+    };
+  });
+}
+function editRecurring(id) {
+  const r = id ? D.recurring.find(x => x.id === id) : { id: uid(), payee: '__new', amount: 0, freq: 'monthly', day: 23, months: [], kind: 'out' };
+  const py = r.payee === '__new' ? { name: '', category: 'Other', logo: '' } : payee(r.payee);
+  let months = [...(r.months || [])];
+  const dayOpts = [['payday', 'Payday'], ['last', 'Last day of month'], ...Array.from({ length: 31 }, (_, i) => [String(i + 1), ordinal(i + 1)])].map(([v, l]) => `<option value="${v}" ${String(r.day) === v ? 'selected' : ''}>${l}</option>`).join('');
+  openSheet(`<h3>${id ? 'Edit recurring bill' : 'New recurring bill'}</h3>
+    ${F('Payee', `<select name="payee">${payeeOptions(r.payee)}</select>`)}
+    ${payeeFields(py)}
+    <div class="frow">${F('Amount (£)', `<input name="amount" type="number" step="0.01" inputmode="decimal" value="${esc(r.amount)}">`)}${F('Type', `<select name="kind"><option value="out" ${r.kind !== 'in' ? 'selected' : ''}>Money out</option><option value="in" ${r.kind === 'in' ? 'selected' : ''}>Money in</option></select>`)}</div>
+    <div class="frow">${F('How often', `<select name="freq">${[['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['annual', 'Yearly']].map(([v, l]) => `<option value="${v}" ${r.freq === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}${F('Day', `<select name="day">${dayOpts}</select>`)}</div>
+    <div class="field" id="mfield"><label>In which months</label><div class="months-pick">${MONTHS.map((m, i) => `<button type="button" data-m="${i + 1}" class="${months.includes(i + 1) ? 'on' : ''}">${m}</button>`).join('')}</div></div>
+    ${id ? `<label class="toggle"><input type="checkbox" name="propagate"> Also update unpaid payments from ${keyLabel(currentKey(), true)} onwards</label>` : '<label class="toggle"><input type="checkbox" name="propagate" checked> Add to existing future months</label>'}
+    <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`,
+  (el) => {
+    payeeSelectMount(el, 'payee'); mountPayeeLive(el, () => ({}));
+    const mf = $('#mfield', el), sync = () => mf.hidden = val('freq') === 'monthly';
+    el.querySelector('[name=freq]').addEventListener('change', sync); sync();
+    el.onclick = (e) => {
+      const mb = e.target.closest('[data-m]');
+      if (mb) { const m = +mb.dataset.m; months = months.includes(m) ? months.filter(x => x !== m) : [...months, m].sort((a, b) => a - b); mb.classList.toggle('on'); return; }
+      const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+      if (a === 'cancel') return closeSheet();
+      if (a === 'del') { if (confirm('Delete this recurring bill? Existing months keep their payments.')) { D.recurring = D.recurring.filter(x => x.id !== id); closeSheet(); commit(); } return; }
+      const oldPayee = r.payee;
+      r.payee = resolvePayee('payee', val('kind')); r.amount = +val('amount') || 0; r.kind = val('kind'); r.freq = val('freq');
+      r.day = ['payday', 'last'].includes(val('day')) ? val('day') : +val('day'); r.months = r.freq === 'monthly' ? [] : months;
+      const prop = sheet.querySelector('[name=propagate]')?.checked, from = currentKey();
+      if (!id) D.recurring.push(r);
+      if (prop) for (const k of keys().filter(k => k >= from)) {
+        if (id) for (const it of D.periods[k].items) { if (it.payee === oldPayee && !it.paid) { it.payee = r.payee; it.amount = r.amount; } }
+        else { const add = recurringFor(k).filter(i => i.payee === r.payee); D.periods[k].items.push(...add); }
+      }
+      closeSheet(); commit();
+    };
+  });
+}
+function editPayee(code) {
+  const p = payee(code);
+  openSheet(`<h3>Edit payee</h3>${payeeFields(p)}<div class="sheet-actions"><button class="btn danger" data-s="del">Delete</button><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    mountPayeeLive(el, () => ({}));
+    el.onclick = (e) => {
+      const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+      if (a === 'cancel') return closeSheet();
+      if (a === 'del') { if (keys().some(k => D.periods[k].items.some(i => i.payee === code))) return toast('Still used by payments — can’t delete'); delete D.payees[code]; closeSheet(); commit(); return; }
+      savePayeeFields(code); closeSheet(); commit();
+    };
+  });
+}
+function editDebt(id) {
+  const d = id ? D.debts.find(x => x.id === id) : { id: uid(), name: '', balance: 0, apr: 0, payment: 0, months: '', payee: '', asOf: currentKey(), logo: '' };
+  const opts = `<option value="">— none (use the monthly payment) —</option>` + Object.entries(D.payees).map(([c, p]) => `<option value="${esc(c)}" ${c === d.payee ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  openSheet(`<h3>${id ? 'Edit debt' : 'New debt'}</h3>
+    <div class="frow">${F('Name', `<input name="name" value="${esc(d.name)}">`)}${F('Logo', `<input name="logo" value="${esc(d.logo || '')}" placeholder="e.g. natwest.com">`)}</div>
+    <div class="frow">${F('Balance (£)', `<input name="balance" type="number" step="0.01" value="${esc(d.balance)}">`)}${F('Balance at start of', `<input name="asOf" type="month" value="${esc(d.asOf)}">`)}</div>
+    <div class="frow">${F('APR %', `<input name="apr" type="number" step="0.01" value="${esc(d.apr)}">`)}${F('Monthly payment (£)', `<input name="payment" type="number" step="0.01" value="${esc(d.payment)}">`)}</div>
+    <div class="frow">${F('Linked payments', `<select name="payee">${opts}</select>`, 'Ticked payments to this payee reduce the balance')}${F('Months left (your note)', `<input name="months" type="number" value="${esc(d.months)}">`)}</div>
+    <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+      if (a === 'cancel') return closeSheet();
+      if (a === 'del') { if (confirm('Delete this debt?')) { D.debts = D.debts.filter(x => x.id !== id); closeSheet(); commit(); } return; }
+      Object.assign(d, { name: val('name').trim() || 'Debt', logo: cleanLogo(val('logo')), balance: +val('balance') || 0, asOf: val('asOf') || currentKey(), apr: +val('apr') || 0, payment: +val('payment') || 0, payee: val('payee'), months: val('months') ? +val('months') : '' });
+      if (!id) D.debts.push(d);
+      closeSheet(); commit();
+    };
+  });
+}
+function editPayday() {
+  openSheet(`<h3>Payday for ${keyLabel(selKey, true)}</h3>${F('Date', `<input name="pd" type="date" value="${periodStart(selKey)}">`, 'Payments from this date until the next payday belong to this month.')}
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.onclick = (e) => { const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return; if (a === 'save' && val('pd')) D.periods[selKey].payday = val('pd'); closeSheet(); if (a === 'save') commit(); };
+  });
+}
+
+// ---------------------------------------------------------------- exports
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+function exportText() {
+  const line = '-'.repeat(33), code = (c) => `[${c}]`, R = D.recurring.filter(r => r.kind !== 'in');
+  const mon = R.filter(r => r.freq === 'monthly'), q = R.filter(r => r.freq === 'quarterly'), an = R.filter(r => r.freq === 'annual');
+  const L = [line, `Monthly Bills: ${money(sum(mon.map(r => r.amount)) + sum(q.map(r => r.amount / 3)))}`, line,
+    ...mon.map(r => `${code(r.payee)}${money(r.amount)}`), ...q.map(r => `${code(r.payee)}${money(r.amount / 3)} (Quarterly)`),
+    line, `Annual Bills: ${money(sum(an.map(perYear)))}`, line, ...an.map(r => `${code(r.payee)}${money(r.amount)} - ${pad(r.months[0] || 1)}`),
+    line, `Total Debt: ${money(Math.round(sum(D.debts.map(d => debtStats(d).now))))}`, line,
+    ...D.debts.map(d => { const s = debtStats(d); return `${code(d.id)}${money(Math.round(s.now))} - ${d.apr}% - ${s.full.payoff ? s.full.pts.length - 1 : '?'} Months`; }),
+    line, 'Balance:', line];
+  for (const k of yearKeys(year)) {
+    for (const i of [...D.periods[k].items].sort((a, b) => a.date.localeCompare(b.date))) {
+      const [, m, d] = i.date.split('-');
+      L.push(`${d}/${m}: ${i.kind === 'out' ? code(i.payee) : ''}${money(i.amount)}`);
+    }
+    L.push('');
+  }
+  download(`budget-${year}.txt`, L.join('\n'), 'text/plain');
+}
+
+// ---------------------------------------------------------------- events
+document.addEventListener('click', async (e) => {
+  const navA = e.target.closest('#nav a[data-view]');
+  if (navA) { e.preventDefault(); return go(navA.dataset.view); }
+  const el = e.target.closest('[data-act]'); if (!el || el.closest('#sheet')) return;
+  const a = el.dataset.act, k = el.dataset.k;
+  e.preventDefault();
+  switch (a) {
+    case 'year': year = +el.dataset.y; render(); break;
+    case 'nav': go(el.dataset.v); break;
+    case 'goto': selKey = k; year = +k.slice(0, 4); view === 'month' ? render() : go('month'); break;
+    case 'toggle-paid': { e.stopPropagation(); const it = D.periods[k].items.find(i => i.id === el.dataset.id); it.paid = !it.paid; commit(); break; }
+    case 'edit-item': editItem(k, el.dataset.id); break;
+    case 'add-item': editItem(selKey); break;
+    case 'fill': { const n = fillFromRecurring(selKey); toast(n ? `Added ${n} payment${n > 1 ? 's' : ''}` : 'Nothing missing'); if (n) commit(); break; }
+    case 'all-paid': D.periods[selKey].items.forEach(i => i.paid = true); commit(); break;
+    case 'del-period': if (confirm(`Delete ${keyLabel(selKey, true)} and all its payments?`)) { delete D.periods[selKey]; selKey = currentKey(); commit(); } break;
+    case 'new-period': {
+      const nk = nextKey(keys().pop()); D.periods[nk] = { payday: defaultPayday(nk), items: [] };
+      fillFromRecurring(nk); selKey = nk; year = +nk.slice(0, 4); commit(); toast(`${keyLabel(nk, true)} created from your recurring bills`); break;
+    }
+    case 'edit-payday': editPayday(); break;
+    case 'edit-rec': editRecurring(el.dataset.id); break;
+    case 'add-rec': editRecurring(); break;
+    case 'edit-payee': editPayee(el.dataset.code); break;
+    case 'edit-debt': editDebt(el.dataset.id); break;
+    case 'add-debt': editDebt(); break;
+    case 'use-pay': {
+      const r = D.recurring.find(r => r.payee === 'SALARY'), amt = Math.round(calcPay(D.pay).take / 12 * 100) / 100;
+      if (r) { r.amount = amt; commit(); toast('Recurring salary updated (existing months unchanged)'); } break;
+    }
+    case 'theme': D.settings.theme = el.dataset.t; applyTheme(); commit(); break;
+    case 'export': download(`budget-${today()}.json`, JSON.stringify(D, null, 1), 'application/json'); break;
+    case 'export-txt': exportText(); break;
+    case 'logout': await api('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); break;
+  }
+});
+main.addEventListener('input', (e) => {
+  if (e.target.closest('#payform')) {
+    const n = e.target.name, v = e.target.tagName === 'SELECT' ? e.target.value : +e.target.value;
+    if (n.startsWith('r.')) D.pay.rates[n.slice(2)] = v; else D.pay[n] = v;
+    payLive(); dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); setSync('Saving…');
+  }
+  if (e.target.id === 'set-payday') { const v = Math.max(1, Math.min(31, +e.target.value || 23)); D.settings.payday = v; dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); }
+});
+main.addEventListener('change', async (e) => {
+  if (e.target.id !== 'import' || !e.target.files[0]) return;
+  try {
+    const j = JSON.parse(await e.target.files[0].text()), data = j.data && j.rev ? j.data : j;
+    if (!data.periods || !data.payees) throw new Error('not a budget file');
+    if (!confirm('Replace everything with the imported file? (The current version stays in the server backups.)')) return;
+    D = data; commit(); toast('Imported');
+  } catch (err) { toast('Import failed: ' + err.message); }
+});
+
+function applyTheme() { const t = D?.settings?.theme || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
+
+// ---------------------------------------------------------------- login & boot
+function showLogin() {
+  $('#nav').hidden = true;
+  main.innerHTML = `<div class="login"><form class="card" id="login"><img src="/icon.svg" alt=""><h1 style="font-size:22px">Budget Planner</h1><input type="password" name="pw" placeholder="Password" autocomplete="current-password" autofocus><button class="btn primary">Unlock</button><p class="sub" id="lerr"></p></form></div>`;
+  $('#login').onsubmit = async (e) => {
+    e.preventDefault(); $('#lerr').textContent = 'Checking…';
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: e.target.pw.value }) });
+    if (r.ok) { $('#nav').hidden = false; boot(); } else $('#lerr').textContent = 'Wrong password';
+  };
+}
+async function boot() {
+  const s = await (await fetch('/api/session')).json();
+  if (s.needLogin && !s.ok) return showLogin();
+  await load();
+  applyTheme();
+  const ck = currentKey(); selKey = ck; year = +ck.slice(0, 4);
+  if (yearKeys(year).length < 2 && yearKeys(year + 1).length) year++;
+  const h = location.hash.slice(1); if (['overview', 'month', 'bills', 'debts', 'pay', 'settings'].includes(h)) view = h;
+  render();
+}
+window.addEventListener('beforeunload', (e) => { if (dirty) { save(); e.preventDefault(); } });
+boot().catch(e => { if (e.message !== 'auth') main.innerHTML = `<div class="empty">Couldn’t load: ${esc(e.message)}</div>`; });

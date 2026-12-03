@@ -1,0 +1,261 @@
+// Budget Planner — tiny zero-dependency Node server.
+// Serves the web app, stores data in a JSON file, caches company logos, and protects it all with a password.
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = Number(process.env.PORT || 1212);
+const DATA_DIR = process.env.DATA_DIR || '/data';
+const PASSWORD = process.env.APP_PASSWORD || '';
+const SESSION_DAYS = Number(process.env.SESSION_DAYS || 30);
+const MAX_BACKUPS = Number(process.env.MAX_BACKUPS || 50);
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const MCP_TOKEN = process.env.MCP_TOKEN || '';
+const REDIRECT_HOSTS = (process.env.OAUTH_REDIRECT_HOSTS || 'claude.ai,claude.com').split(',').map(s => s.trim()).filter(Boolean);
+const { createMcp } = require('./lib/mcp');
+const { createOAuth } = require('./lib/oauth');
+
+const PUB = path.join(__dirname, 'public');
+const SEED = path.join(__dirname, 'seed', 'budget.json');
+const DATA_FILE = path.join(DATA_DIR, 'budget.json');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const LOGO_DIR = path.join(DATA_DIR, 'logos');
+
+for (const d of [DATA_DIR, BACKUP_DIR, LOGO_DIR]) fs.mkdirSync(d, { recursive: true });
+if (!fs.existsSync(DATA_FILE)) {
+  const seed = JSON.parse(fs.readFileSync(SEED, 'utf8'));
+  if (!Object.keys(seed.periods).length) { // starter budget: create the current month from the recurring bills
+    const C = require('./lib/core'), d = new Date(), k = `${d.getFullYear()}-${C.pad(d.getMonth() + 1)}`;
+    seed.periods[k] = { payday: C.defaultPayday(seed, k), items: [] };
+    C.fillFromRecurring(seed, k);
+  }
+  fs.writeFileSync(DATA_FILE, JSON.stringify({ rev: 1, data: seed }));
+  console.log('Created', DATA_FILE, 'from seed');
+}
+
+// ---------- sessions ----------
+const SECRET = process.env.SESSION_SECRET || (() => {
+  const f = path.join(DATA_DIR, '.secret');
+  if (!fs.existsSync(f)) fs.writeFileSync(f, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+  return fs.readFileSync(f, 'utf8').trim();
+})();
+const hmac = (s) => crypto.createHmac('sha256', SECRET).update(s).digest('base64url');
+const makeToken = () => { const exp = String(Date.now() + SESSION_DAYS * 864e5); return exp + '.' + hmac(exp); };
+function validToken(t) {
+  if (!t) return false;
+  const [exp, sig] = t.split('.');
+  if (!exp || !sig || Number(exp) < Date.now()) return false;
+  const a = Buffer.from(sig), b = Buffer.from(hmac(exp));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
+const authed = (req) => !PASSWORD || validToken(cookies(req).bp_session);
+const isHttps = (req) => (req.headers['x-forwarded-proto'] || '').includes('https');
+const sameHash = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
+
+// ---------- helpers ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const SEC_HEADERS = {
+  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+};
+function send(res, code, body, headers = {}) {
+  const isBuf = Buffer.isBuffer(body);
+  const payload = isBuf || typeof body === 'string' ? body : JSON.stringify(body);
+  res.writeHead(code, { ...SEC_HEADERS, 'Content-Type': isBuf ? 'application/octet-stream' : (typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json'), ...headers });
+  res.end(payload);
+}
+function readBody(req, limit = 5e6) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => { size += c.length; if (size > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (e) { reject(e); } });
+    req.on('error', reject);
+  });
+}
+function readRaw(req, limit = 1e5) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => { size += c.length; if (size > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+const readForm = async (req) => Object.fromEntries(new URLSearchParams(await readRaw(req)));
+const readStore = async () => JSON.parse(await fsp.readFile(DATA_FILE, 'utf8'));
+let writing = Promise.resolve();
+async function writeStore(store, prevRaw) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  await fsp.writeFile(path.join(BACKUP_DIR, `budget-${stamp}.json`), prevRaw);
+  const files = (await fsp.readdir(BACKUP_DIR)).filter(f => f.endsWith('.json')).sort();
+  for (const f of files.slice(0, Math.max(0, files.length - MAX_BACKUPS))) await fsp.unlink(path.join(BACKUP_DIR, f)).catch(() => {});
+  const tmp = DATA_FILE + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify(store));
+  await fsp.rename(tmp, DATA_FILE);
+}
+
+// apply a change to the budget as one saved revision (used by the MCP tools)
+function mutate(fn) {
+  const job = writing.then(async () => {
+    const raw = await fsp.readFile(DATA_FILE, 'utf8');
+    const cur = JSON.parse(raw);
+    const data = JSON.parse(JSON.stringify(cur.data));
+    const result = await fn(data);
+    const next = { rev: cur.rev + 1, data, savedAt: new Date().toISOString() };
+    await writeStore(next, raw);
+    return result;
+  });
+  writing = job.catch(() => {});
+  return job;
+}
+const mcp = createMcp({ read: readStore, mutate });
+const oauth = createOAuth({ dataDir: DATA_DIR, secret: SECRET + ':oauth', checkPassword: (p) => !!PASSWORD && typeof p === 'string' && sameHash(p, PASSWORD), redirectHosts: REDIRECT_HOSTS });
+const baseUrl = (req) => PUBLIC_URL || `${(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id' };
+
+// ---------- logos ----------
+const inflight = new Map();
+async function fetchImage(url) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, redirect: 'follow', headers: { 'User-Agent': 'Mozilla/5.0 BudgetPlanner' } });
+    const type = (r.headers.get('content-type') || '').split(';')[0];
+    if (!r.ok || !type.startsWith('image/')) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 100 || buf.length > 1e6) return null;
+    return { buf, type };
+  } catch { return null; } finally { clearTimeout(t); }
+}
+async function getLogo(src) {
+  const key = crypto.createHash('sha1').update(src).digest('hex');
+  const file = path.join(LOGO_DIR, key), meta = file + '.type', miss = file + '.miss';
+  if (fs.existsSync(file) && fs.existsSync(meta)) return { buf: await fsp.readFile(file), type: await fsp.readFile(meta, 'utf8') };
+  if (fs.existsSync(miss) && Date.now() - fs.statSync(miss).mtimeMs < 7 * 864e5) return null;
+  if (inflight.has(key)) return inflight.get(key);
+  const p = (async () => {
+    let urls;
+    if (/^https?:\/\//i.test(src)) urls = [src];
+    else {
+      const d = src.toLowerCase().replace(/^www\./, '');
+      urls = [`https://www.google.com/s2/favicons?domain=${d}&sz=128`, `https://icons.duckduckgo.com/ip3/${d}.ico`, `https://${d}/apple-touch-icon.png`];
+    }
+    for (const u of urls) {
+      const img = await fetchImage(u);
+      if (img) { await fsp.writeFile(file, img.buf); await fsp.writeFile(meta, img.type); return img; }
+    }
+    await fsp.writeFile(miss, '');
+    return null;
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+// ---------- routes ----------
+const failed = new Map(); // ip -> count, for slow-down on bad passwords
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+
+  if (p === '/healthz') return send(res, 200, 'ok');
+
+  // ---------- MCP connector + OAuth ----------
+  const isOauthPath = p.startsWith('/.well-known/oauth') || p.startsWith('/oauth/') || p === '/mcp';
+  if (isOauthPath && req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
+  if (isOauthPath && !PASSWORD) return send(res, 503, { error: 'Set APP_PASSWORD to enable the MCP connector' }, CORS);
+  if (p.startsWith('/.well-known/oauth-protected-resource')) return send(res, 200, oauth.resourceMetadata(baseUrl(req)), CORS);
+  if (p.startsWith('/.well-known/oauth-authorization-server')) return send(res, 200, oauth.metadata(baseUrl(req)), CORS);
+  if (p === '/oauth/register' && req.method === 'POST') { const r = oauth.register(await readBody(req, 1e4).catch(() => null)); return send(res, r.status, r.body, CORS); }
+  if (p === '/oauth/token' && req.method === 'POST') {
+    const ct = req.headers['content-type'] || '';
+    const form = ct.includes('json') ? await readBody(req, 1e4).catch(() => ({})) : await readForm(req);
+    const r = oauth.token(form, (req.headers.authorization || '').replace(/^Basic\s+/i, '') || null);
+    return send(res, r.status, r.body, { ...CORS, 'Cache-Control': 'no-store' });
+  }
+  if (p === '/oauth/authorize') {
+    const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+    const q = req.method === 'POST' ? await readForm(req) : Object.fromEntries(url.searchParams);
+    const r = oauth.authorize(q, req.method === 'POST' ? (q.password || '') : undefined);
+    if (r.failed) { const n = (failed.get(ip) || 0) + 1; failed.set(ip, n); await new Promise(z => setTimeout(z, Math.min(10000, 500 * n))); }
+    if (r.redirect) { failed.delete(ip); res.writeHead(302, { ...SEC_HEADERS, Location: r.redirect }); return res.end(); }
+    return send(res, r.status, r.page, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'" });
+  }
+  if (p === '/mcp') {
+    const tok = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const ok = tok && ((MCP_TOKEN && sameHash(tok, MCP_TOKEN)) || oauth.verifyAccess(tok));
+    if (!ok) return send(res, 401, { error: 'unauthorized' }, { ...CORS, 'WWW-Authenticate': `Bearer resource_metadata="${baseUrl(req)}/.well-known/oauth-protected-resource"` });
+    if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { ...CORS, Allow: 'POST' });
+    const body = await readBody(req, 1e6).catch(() => undefined);
+    if (body === undefined) return send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, CORS);
+    const out = await mcp(body);
+    if (!out) { res.writeHead(202, CORS); return res.end(); }
+    return send(res, 200, out, CORS);
+  }
+
+  if (p === '/api/session') return send(res, 200, { needLogin: !!PASSWORD, ok: authed(req) });
+
+  if (p === '/api/login' && req.method === 'POST') {
+    const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+    const body = await readBody(req, 1e4).catch(() => ({}));
+    if (PASSWORD && typeof body.password === 'string' && sameHash(body.password, PASSWORD)) {
+      failed.delete(ip);
+      return send(res, 200, { ok: true }, { 'Set-Cookie': `bp_session=${makeToken()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}` });
+    }
+    const n = (failed.get(ip) || 0) + 1; failed.set(ip, n);
+    await new Promise(r => setTimeout(r, Math.min(10000, 500 * n)));
+    return send(res, 401, { ok: false });
+  }
+  if (p === '/api/logout' && req.method === 'POST')
+    return send(res, 200, { ok: true }, { 'Set-Cookie': 'bp_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+
+  if (p.startsWith('/api/')) {
+    if (!authed(req)) return send(res, 401, { error: 'login required' });
+
+    if (p === '/api/data' && req.method === 'GET') {
+      return send(res, 200, await fsp.readFile(DATA_FILE, 'utf8'), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    }
+    if (p === '/api/data' && req.method === 'PUT') {
+      const body = await readBody(req).catch(() => null);
+      if (!body || typeof body.data !== 'object' || typeof body.rev !== 'number') return send(res, 400, { error: 'bad body' });
+      const result = await (writing = writing.catch(() => {}).then(async () => {
+        const raw = await fsp.readFile(DATA_FILE, 'utf8');
+        const cur = JSON.parse(raw);
+        if (!body.force && body.rev !== cur.rev) return { code: 409, body: cur };
+        const next = { rev: cur.rev + 1, data: body.data, savedAt: new Date().toISOString() };
+        await writeStore(next, raw);
+        return { code: 200, body: { rev: next.rev, savedAt: next.savedAt } };
+      }).catch(e => ({ code: 500, body: { error: String(e) } })));
+      return send(res, result.code, result.body);
+    }
+    if (p === '/api/backups' && req.method === 'GET') {
+      const files = (await fsp.readdir(BACKUP_DIR)).filter(f => f.endsWith('.json')).sort().reverse();
+      return send(res, 200, files);
+    }
+    if (p === '/api/logo') {
+      const src = (url.searchParams.get('src') || '').trim();
+      if (!src || src.length > 300 || !(/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(src) || /^https:\/\/[^\s]+$/i.test(src))) return send(res, 400, 'bad src');
+      const img = await getLogo(src);
+      if (!img) return send(res, 404, 'no logo', { 'Cache-Control': 'max-age=3600' });
+      res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': img.type, 'Cache-Control': 'private, max-age=604800' });
+      return res.end(img.buf);
+    }
+    return send(res, 404, { error: 'not found' });
+  }
+
+  // static files
+  let rel = decodeURIComponent(p);
+  if (rel === '/' || !path.extname(rel)) rel = '/index.html';
+  const file = path.normalize(path.join(PUB, rel));
+  if (!file.startsWith(PUB + path.sep)) return send(res, 403, 'forbidden');
+  try {
+    const buf = await fsp.readFile(file);
+    res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(buf);
+  } catch { send(res, 404, 'not found'); }
+}
+
+http.createServer((req, res) => handle(req, res).catch(e => { console.error(e); if (!res.headersSent) send(res, 500, { error: 'server error' }); }))
+  .listen(PORT, () => console.log(`Budget Planner on :${PORT}${PASSWORD ? '' : '  (WARNING: no APP_PASSWORD set — open to anyone)'}`));

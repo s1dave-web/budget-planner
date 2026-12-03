@@ -1,0 +1,19 @@
+# Budget Planner — works as a Portainer stack (Stacks → Add stack → Repository) or with `docker compose up -d`.
+# Set the variables in Portainer's "Environment variables" section, or in a .env file next to this file.
+services:
+  budget:
+    image: ghcr.io/s1dave-web/budget-planner:latest
+    container_name: budget-planner
+    restart: unless-stopped
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD}   # login password (also approves Claude's connector)
+      PUBLIC_URL: ${PUBLIC_URL:-}                       # e.g. https://budget.example.com — needed for the Claude connector
+      MCP_TOKEN: ${MCP_TOKEN:-}                         # optional static token for Claude Code / other MCP clients
+      TZ: ${TZ:-Europe/London}
+    volumes:
+      - budget-data:/data                               # budget, backups, logo cache, connector registrations
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${HOST_PORT:-1212}:1212" # use BIND_IP=0.0.0.0 if your proxy can't reach 127.0.0.1
+
+volumes:
+  budget-data:

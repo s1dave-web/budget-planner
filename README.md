@@ -1,0 +1,78 @@
+# Budget Planner
+
+A self-hosted budget planner. It's one small Docker container with no database: your data is a single JSON file in the `budget-data` volume.
+
+> Your budget lives only in the Docker volume. It is never committed to this repo or built into the image.
+
+## Install with Portainer
+
+Every push to `main` builds a Docker image at `ghcr.io/s1dave-web/budget-planner:latest` (GitHub Actions).
+
+**Option A: Stack from the repo**
+Stacks → Add stack → **Repository** → URL `https://github.com/s1dave-web/budget-planner`, compose path `docker-compose.yml`. Add these environment variables:
+
+| Variable | Example | |
+|---|---|---|
+| `APP_PASSWORD` | `something-long` | **required** |
+| `PUBLIC_URL` | `https://budget.example.com` | needed for the Claude connector |
+| `HOST_PORT` | `1212` | port on the VPS |
+| `BIND_IP` | `127.0.0.1` | `0.0.0.0` if your proxy runs in a container and can't reach localhost |
+
+Turn on *GitOps updates* if you want Portainer to redeploy automatically when the repo changes. Use *Re-pull image* to pick up new builds.
+
+**Option B: App template**
+Settings → App Templates → URL:
+`https://raw.githubusercontent.com/s1dave-web/budget-planner/main/portainer-template.json`
+Then App Templates → *Budget Planner*. (This replaces Portainer's default template list. Alternatively, paste the compose file in Custom Templates.)
+
+**Without Portainer:** `APP_PASSWORD=... docker compose up -d`, or to build locally `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
+
+**Reverse proxy:** point your proxy at `127.0.0.1:1212`, e.g. Caddy:
+```
+budget.example.com {
+    reverse_proxy 127.0.0.1:1212
+}
+```
+
+**First run:** the app starts with a small example budget. To load your own, go to Settings → Import JSON.
+
+## How it works
+
+- **Months** are pay periods, from one payday to the day before the next. Tap the circle to tick a payment off. Tap a row to edit it. **＋ Next month** creates the next period from your recurring bills.
+- **Bills** holds the recurring templates (monthly, quarterly or yearly; a fixed day, payday, or the last day of the month). When a price changes, edit the bill and tick *update unpaid payments* to change the future months too.
+- **Debts** projects each balance month by month, including interest. If a debt is linked to a payee (e.g. Mortgage → MORT), the payments you tick off reduce its balance.
+- **Pay** is a UK PAYE take-home calculator (tax, NI, pension type, P11D benefits). The rates are editable for future tax years.
+- **Logos**: set a payee's *Logo* field to its website (e.g. `octopus.energy`). The server fetches the icon once and caches it in the data volume, so your phone never contacts a third party.
+
+## Connect Claude (MCP)
+
+The container also serves an MCP connector at `https://your-domain/mcp`, so you can ask Claude things like *"what's left over in March?"*, *"car insurance went up to £410"*, or *"tick off this month's mortgage"*.
+
+1. Set `PUBLIC_URL` and `APP_PASSWORD` (Portainer env vars) and deploy. The site must be reachable over **HTTPS** from the internet.
+2. In Claude, go to **Settings → Connectors → Add custom connector**. Name it *Budget Planner*, set the URL to `https://your-domain/mcp`, and leave the advanced OAuth fields empty.
+3. Click **Connect**. A Budget Planner page opens. Enter your planner password and press **Allow access**.
+
+That works on the web, desktop and mobile apps. Tools: summary, months, search, add/update/delete/tick-off payments, create months, recurring bills, payees & logos, debts, take-home calculator. Each change Claude makes is saved like any other edit (with a backup), and an open web app picks it up within about 20 seconds.
+
+**Security:** the sign-in only accepts redirects to claude.ai / claude.com (add others with `OAUTH_REDIRECT_HOSTS`). Access tokens last 1 hour and refresh tokens 90 days. To cut off a connected app, delete its entry from `oauth-clients.json` in the data volume and restart.
+
+**Claude Code / other clients:** set `MCP_TOKEN` and use a header, e.g.
+`claude mcp add --transport http budget https://your-domain/mcp --header "Authorization: Bearer <MCP_TOKEN>"`
+
+## Data & backups
+
+- `budget.json` in the volume is the live data. Every save keeps the previous version in `backups/` in the volume (the last 50).
+- Settings → Download JSON / Import JSON / Export as text (in your old text format).
+- If you edit on two devices at once, the second save notices the conflict and reloads the latest copy rather than overwriting it.
+
+## Env vars
+
+| Var | Default | |
+|---|---|---|
+| `APP_PASSWORD` | *(none)* | Login password. **Set it.** Without it the site is open to anyone. |
+| `SESSION_DAYS` | 30 | How long a login lasts |
+| `MAX_BACKUPS` | 50 | Versions kept |
+| `PUBLIC_URL` | *(from request)* | Your HTTPS address. Used in the connector's OAuth metadata |
+| `MCP_TOKEN` | *(none)* | Optional static bearer token for MCP clients that can't do OAuth |
+| `OAUTH_REDIRECT_HOSTS` | claude.ai,claude.com | Hosts allowed to receive sign-in codes |
+| `PORT` | 1212 | Port inside the container |

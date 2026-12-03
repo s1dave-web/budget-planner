@@ -1,0 +1,148 @@
+{
+ "schema": 1,
+ "settings": {
+  "payday": 25,
+  "weekendRule": "before",
+  "theme": "auto"
+ },
+ "payees": {
+  "SALARY": {
+   "name": "Salary",
+   "category": "Income",
+   "logo": ""
+  },
+  "RENT": {
+   "name": "Rent / Mortgage",
+   "category": "Housing",
+   "logo": ""
+  },
+  "CTAX": {
+   "name": "Council Tax",
+   "category": "Housing",
+   "logo": "gov.uk"
+  },
+  "ENERGY": {
+   "name": "Gas & Electric",
+   "category": "Utilities",
+   "logo": ""
+  },
+  "WATER": {
+   "name": "Water",
+   "category": "Utilities",
+   "logo": ""
+  },
+  "BROADBAND": {
+   "name": "Broadband",
+   "category": "Utilities",
+   "logo": ""
+  },
+  "PHONE": {
+   "name": "Phone",
+   "category": "Utilities",
+   "logo": ""
+  },
+  "TVLICENCE": {
+   "name": "TV Licence",
+   "category": "Entertainment",
+   "logo": "tvlicensing.co.uk"
+  }
+ },
+ "recurring": [
+  {
+   "id": "r1",
+   "payee": "SALARY",
+   "amount": 2500,
+   "freq": "monthly",
+   "day": "payday",
+   "months": [],
+   "kind": "in"
+  },
+  {
+   "id": "r2",
+   "payee": "RENT",
+   "amount": 900,
+   "freq": "monthly",
+   "day": 1,
+   "months": [],
+   "kind": "out"
+  },
+  {
+   "id": "r3",
+   "payee": "CTAX",
+   "amount": 150,
+   "freq": "monthly",
+   "day": 1,
+   "months": [],
+   "kind": "out"
+  },
+  {
+   "id": "r4",
+   "payee": "ENERGY",
+   "amount": 90,
+   "freq": "monthly",
+   "day": "payday",
+   "months": [],
+   "kind": "out"
+  },
+  {
+   "id": "r5",
+   "payee": "WATER",
+   "amount": 40,
+   "freq": "monthly",
+   "day": 15,
+   "months": [],
+   "kind": "out"
+  },
+  {
+   "id": "r6",
+   "payee": "BROADBAND",
+   "amount": 30,
+   "freq": "monthly",
+   "day": 10,
+   "months": [],
+   "kind": "out"
+  },
+  {
+   "id": "r7",
+   "payee": "PHONE",
+   "amount": 12,
+   "freq": "monthly",
+   "day": 10,
+   "months": [],
+   "kind": "out"
+  },
+  {
+   "id": "r8",
+   "payee": "TVLICENCE",
+   "amount": 174.5,
+   "freq": "annual",
+   "day": 1,
+   "months": [
+    4
+   ],
+   "kind": "out"
+  }
+ ],
+ "debts": [],
+ "periods": {},
+ "pay": {
+  "salary": 35000,
+  "benefits": 0,
+  "pensionPct": 5,
+  "pensionType": "sacrifice",
+  "allowance": 12570,
+  "otherDeductions": 0,
+  "rates": {
+   "basicLimit": 37700,
+   "higherLimit": 125140,
+   "basic": 20,
+   "higher": 40,
+   "additional": 45,
+   "taperFrom": 100000,
+   "niPT": 12570,
+   "niUEL": 50270,
+   "niMain": 8,
+   "niUpper": 2
+  }
+ }
+}

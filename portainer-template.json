@@ -1,0 +1,26 @@
+{
+  "version": "3",
+  "templates": [
+    {
+      "type": 3,
+      "title": "Budget Planner",
+      "name": "budget-planner",
+      "description": "Self-hosted household budget planner with company logos, debt payoff projections, UK take-home calculator and a Claude MCP connector.",
+      "categories": ["Finance", "Productivity"],
+      "platform": "linux",
+      "logo": "https://raw.githubusercontent.com/s1dave-web/budget-planner/main/public/icon-192.png",
+      "repository": {
+        "url": "https://github.com/s1dave-web/budget-planner",
+        "stackfile": "docker-compose.yml"
+      },
+      "env": [
+        { "name": "APP_PASSWORD", "label": "Password", "description": "Login password, also used to approve the Claude connector" },
+        { "name": "PUBLIC_URL", "label": "Public URL", "description": "HTTPS address, e.g. https://budget.example.com (needed for the Claude connector)" },
+        { "name": "HOST_PORT", "label": "Host port", "default": "1212" },
+        { "name": "BIND_IP", "label": "Bind address", "default": "127.0.0.1", "description": "127.0.0.1 = only via your reverse proxy; 0.0.0.0 = all interfaces" },
+        { "name": "MCP_TOKEN", "label": "MCP token (optional)", "description": "Static bearer token for Claude Code / other MCP clients" },
+        { "name": "TZ", "label": "Time zone", "default": "Europe/London" }
+      ]
+    }
+  ]
+}
