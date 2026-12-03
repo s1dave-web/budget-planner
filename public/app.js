@@ -108,30 +108,17 @@ function fillFromRecurring(k) {
   return add.length;
 }
 
-// ---------------------------------------------------------------- debts
-function simulateDebt(d, { paidOnly = false } = {}) {
-  let bal = +d.balance || 0, key = d.asOf || keys()[0], interest = 0;
-  const r = (+d.apr || 0) / 1200, t = today(), pts = [{ key: prevKey(key), bal }];
-  let payoff = null;
-  for (let i = 0; i < 720 && bal > 0.005; i++) {
-    const p = D.periods[key];
-    if (paidOnly && periodStart(key) > t) break;
-    let pay;
-    if (d.payee && p) pay = sum(p.items.filter(it => it.payee === d.payee && it.kind === 'out' && (!paidOnly || it.paid)).map(it => it.amount));
-    else pay = +d.payment || 0;
-    const int = bal * r; interest += int;
-    bal = Math.max(0, bal + int - pay);
-    pts.push({ key, bal });
-    if (bal <= 0.005) payoff = key;
-    key = nextKey(key);
-  }
-  return { pts, bal, interest, payoff, never: bal > 0.005 && !paidOnly };
-}
+// ---------------------------------------------------------------- debts (daily interest, see lib/core.js)
+let BASE = { series: Core.BASE_RATE_FALLBACK, current: Core.BASE_RATE_FALLBACK[Core.BASE_RATE_FALLBACK.length - 1], live: false };
+const baseSeries = () => Core.mergeBaseRates(BASE.series, D.baseRates);
+const projCache = new Map();
 function debtStats(d) {
-  const full = simulateDebt(d), now = simulateDebt(d, { paidOnly: true });
-  const endOf = (y) => { const pt = [...full.pts].reverse().find(p => p.key <= `${y}-12`); return pt ? pt.bal : +d.balance; };
-  return { full, now: now.bal, endOf };
+  const k = JSON.stringify([d, REV]);
+  if (!projCache.has(k)) { if (projCache.size > 60) projCache.clear(); projCache.set(k, Core.debtProjection(D, d, baseSeries())); }
+  return projCache.get(k);
 }
+const dLabel = (s) => s ? Core.dateLabel(s) : '';
+const mLabel = (s) => s ? `${MONTHS[+s.slice(5, 7) - 1]} ${s.slice(0, 4)}` : '';
 
 // ---------------------------------------------------------------- pay calculator
 function calcPay(p) {
@@ -166,7 +153,8 @@ async function load() {
   D = j.data; REV = j.rev;
   setSync(j.savedAt ? 'Saved ' + new Date(j.savedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : 'Loaded');
 }
-function commit() { dirty = true; render(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); setSync('Saving…'); }
+let EDITS = 0;
+function commit() { EDITS++; projCache.clear(); dirty = true; render(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); setSync('Saving…'); }
 async function save() {
   if (saving) { saveTimer = setTimeout(save, 300); return; }
   saving = true;
@@ -315,31 +303,37 @@ function vBills() {
 function vDebts() {
   const S = D.debts.map(d => ({ d, ...debtStats(d) }));
   const now = sum(S.map(s => s.now)), end = sum(S.map(s => s.endOf(year)));
-  const free = S.every(s => s.full.payoff) ? S.map(s => s.full.payoff).sort().pop() : null;
-  const cards = S.map(({ d, full, now }) => {
+  const free = S.length && S.every(s => s.full.payoff) ? S.map(s => s.full.payoff).sort().pop() : null;
+  const bs = baseSeries(), bNow = bs[bs.length - 1];
+  const cards = S.map(({ d, full, now, accrued, rateNow, next, sched, expected, monthsToGo }) => {
     const p = { name: d.name, logo: d.logo || payee(d.payee).logo, category: 'Debt' };
     const start = +d.balance || 0, done = start ? 1 - now / start : 1;
-    const months = full.payoff ? full.pts.length - 1 : null;
+    const rateTxt = (r) => r.entry && r.entry.margin != null && r.entry.margin !== '' ? `${r.apr}% <span class="sub">(base ${r.base}% + ${r.entry.margin}%)</span>` : `${r.apr}%`;
+    const pay = Core.paymentOn(d, today());
     return `<div class="card debt" data-act="edit-debt" data-id="${esc(d.id)}" style="cursor:pointer">
-      <div class="top">${logo(p, 'lg')}<div style="flex:1"><b>${esc(d.name)}</b><div class="sub">${d.apr ? d.apr + '% APR' : 'Interest free'} · ${money(d.payment)}/mo${d.payee ? ' · tracks ' + esc(payee(d.payee).name) : ''}</div></div><div style="text-align:right"><div class="stat"><div class="value num" style="font-size:24px">${money(Math.round(now))}</div></div></div></div>
+      <div class="top">${logo(p, 'lg')}<div style="flex:1;min-width:0"><b>${esc(d.name)}</b><div class="sub">${rateNow.apr ? rateTxt(rateNow) + ' now' : 'Interest free'} · ${money(pay, { pence: pay % 1 > 0 })}/mo${d.payee ? ' · tracks ' + esc(payee(d.payee).name) : ''}</div></div>
+        <div style="text-align:right"><div class="value num" style="font:600 24px var(--serif)">${money(now, { pence: rateNow.apr > 0 })}</div><div class="sub">${d.balanceDate ? 'today' : 'now'}${accrued > 0.005 ? ` · incl. ${money(accrued, { pence: true })} interest` : ''}</div></div></div>
       <div class="bar" style="margin-top:14px"><i style="width:${Math.max(0, Math.min(100, done * 100))}%"></i></div>
+      ${next ? `<div class="note-hand" style="margin-top:10px;font-size:18px">From ${dLabel(next.from)}: ${next.tracker != null ? `tracker base + ${next.tracker}% → <b>${next.apr}%</b>` : `<b>${next.apr}%</b> fixed`}${next.payment ? `, ${money(next.payment, { pence: true })}/mo` : ''}${next.note ? ` · ${esc(next.note)}` : ''}</div>` : ''}
       <div class="kv">
-        <div><div class="k">Paid off by</div><div class="v">${full.payoff ? keyLabel(full.payoff, true) : '<span class="neg">Never at this rate</span>'}</div></div>
-        <div><div class="k">Months to go</div><div class="v">${months ?? '—'}${d.months ? ` <span class="sub">(you noted ${d.months})</span>` : ''}</div></div>
+        <div><div class="k">Paid off by</div><div class="v">${full.payoff ? mLabel(full.payoff) : '<span class="neg">Never at this rate</span>'}</div></div>
+        <div><div class="k">Months to go</div><div class="v">${monthsToGo ?? '—'}${d.months ? ` <span class="sub">(you noted ${d.months})</span>` : ''}</div></div>
         <div><div class="k">Interest to pay</div><div class="v">${money(Math.round(full.interest))}</div></div>
         <div><div class="k">End of ${year}</div><div class="v">${money(Math.round(debtStats(d).endOf(year)))}</div></div>
+        ${expected ? `<div><div class="k" title="What would clear it exactly at the end of the term, at today’s rate">To finish on term</div><div class="v">${money(expected, { pence: true })}</div></div>` : ''}
+        ${d.balanceDate ? `<div><div class="k">Balance set</div><div class="v">${money(+d.balance, { pence: true })} <span class="sub">on ${dLabel(d.balanceDate)}</span></div></div>` : ''}
       </div>
       ${spark(full.pts)}
     </div>`;
   }).join('');
   return `
-  <div class="head"><div><h1>Debts</h1><div class="sub">Balances drop as you tick payments off in Months.</div></div><div class="row-btns">${yearSeg()}<button class="btn primary" data-act="add-debt">＋ Add debt</button></div></div>
+  <div class="head"><div><h1>Debts</h1><div class="sub">Interest is worked out daily and added at month end; balances drop as you tick payments off. Bank of England base rate <b>${bNow ? bNow.rate + '%' : '—'}</b>${bNow ? ` since ${dLabel(bNow.from)}` : ''}${BASE.live ? '' : ' <span title="Live feed unavailable — using saved rates">(saved)</span>'}.</div></div><div class="row-btns">${yearSeg()}<button class="btn primary" data-act="add-debt">＋ Add debt</button></div></div>
   <div class="grid g3">
-    <div class="card stat"><div class="label">Owed now</div><div class="value num">${money(Math.round(now))}</div></div>
+    <div class="card stat"><div class="label">Owed today</div><div class="value num">${money(Math.round(now))}</div></div>
     <div class="card stat"><div class="label">End of ${year}</div><div class="value num pos">${money(Math.round(end))}</div><div class="hint">${money(Math.round(now - end))} cleared</div></div>
-    <div class="card stat hero"><div class="label">Debt free</div><div class="value">${free ? keyLabel(free, true) : '—'}</div></div>
+    <div class="card stat hero"><div class="label">Debt free</div><div class="value">${free ? mLabel(free) : '—'}</div></div>
   </div>
-  <div class="grid g2" style="margin-top:14px">${cards || '<div class="empty">No debts 🎉</div>'}</div>`;
+  <div class="grid g2" style="margin-top:16px">${cards || '<div class="empty">No debts 🎉</div>'}</div>`;
 }
 function spark(pts) {
   if (pts.length < 2) return '';
@@ -607,19 +601,37 @@ function editPayee(code) {
   });
 }
 function editDebt(id) {
-  const d = id ? D.debts.find(x => x.id === id) : { id: uid(), name: '', balance: 0, apr: 0, payment: 0, months: '', payee: '', asOf: currentKey(), logo: '' };
+  const d = id ? D.debts.find(x => x.id === id) : { id: uid(), name: '', balance: 0, apr: 0, payment: 0, months: '', payee: '', balanceDate: today(), logo: '', rates: [] };
+  let rates = (d.rates || []).map(r => ({ ...r }));
   const opts = `<option value="">— none (use the monthly payment) —</option>` + Object.entries(D.payees).map(([c, p]) => `<option value="${esc(c)}" ${c === d.payee ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const rateRows = () => rates.length ? rates.map((r, i) => `<div class="frow" style="grid-template-columns:1.2fr 1fr .8fr 1fr auto;gap:6px;align-items:end;margin-bottom:6px" data-ri="${i}">
+      <input type="date" data-rf="from" value="${esc(r.from || '')}" title="From">
+      <select data-rf="type"><option value="fixed" ${r.margin == null ? 'selected' : ''}>Fixed</option><option value="tracker" ${r.margin != null ? 'selected' : ''}>Tracker</option></select>
+      <input type="number" step="0.01" data-rf="rate" value="${esc(r.margin != null ? r.margin : (r.apr ?? ''))}" placeholder="${r.margin != null ? '+ margin' : 'rate %'}" title="${r.margin != null ? 'Margin over base rate' : 'Rate %'}">
+      <input type="number" step="0.01" data-rf="payment" value="${esc(r.payment || '')}" placeholder="£/month">
+      <button type="button" class="btn sm ghost danger" data-rdel="${i}" title="Remove">✕</button></div>`).join('') : '<p class="sub" style="margin:0 0 8px">No rate changes — the rate above applies throughout.</p>';
   openSheet(`<h3>${id ? 'Edit debt' : 'New debt'}</h3>
-    <div class="frow">${F('Name', `<input name="name" value="${esc(d.name)}">`)}${F('Logo', `<input name="logo" value="${esc(d.logo || '')}" placeholder="e.g. natwest.com">`)}</div>
-    <div class="frow">${F('Balance (£)', `<input name="balance" type="number" step="0.01" value="${esc(d.balance)}">`)}${F('Balance at start of', `<input name="asOf" type="month" value="${esc(d.asOf)}">`)}</div>
-    <div class="frow">${F('APR %', `<input name="apr" type="number" step="0.01" value="${esc(d.apr)}">`)}${F('Monthly payment (£)', `<input name="payment" type="number" step="0.01" value="${esc(d.payment)}">`)}</div>
-    <div class="frow">${F('Linked payments', `<select name="payee">${opts}</select>`, 'Ticked payments to this payee reduce the balance')}${F('Months left (your note)', `<input name="months" type="number" value="${esc(d.months)}">`)}</div>
+    <div class="frow">${F('Name', `<input name="name" value="${esc(d.name)}">`)}${F('Logo', `<input name="logo" value="${esc(d.logo || '')}" placeholder="e.g. nationwide.co.uk">`)}</div>
+    <div class="frow">${F('Balance (£)', `<input name="balance" type="number" step="0.01" value="${esc(d.balance)}">`)}${F('Balance on', `<input name="balanceDate" type="date" value="${esc(d.balanceDate || (d.asOf ? periodStart(d.asOf) : today()))}">`, 'From a statement or your banking app')}</div>
+    <div class="frow">${F('Rate now (APR %)', `<input name="apr" type="number" step="0.01" value="${esc(d.apr)}">`)}${F('Monthly payment (£)', `<input name="payment" type="number" step="0.01" value="${esc(d.payment)}">`)}</div>
+    <div class="frow">${F('Linked payments', `<select name="payee">${opts}</select>`, 'Ticked payments to this payee reduce the balance')}${F('Term ends', `<input name="termEnd" type="date" value="${esc(d.termEnd || '')}">`, 'Optional — shows the expected payment')}</div>
+    <div class="field"><label>Rate changes <span style="text-transform:none;font-weight:500">— trackers follow the Bank of England base rate</span></label><div id="rate-rows">${rateRows()}</div>
+      <button type="button" class="btn sm" data-radd>＋ Add rate change</button></div>
+    <div class="frow">${F('Months left (your note)', `<input name="months" type="number" value="${esc(d.months)}">`)}<div></div></div>
     <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    const readRates = () => { $$('#rate-rows [data-ri]', el).forEach(row => { const r = rates[+row.dataset.ri], g = (f) => row.querySelector(`[data-rf="${f}"]`).value; r.from = g('from'); const v = g('rate') === '' ? null : +g('rate'); if (g('type') === 'tracker') { r.margin = v ?? 0; delete r.apr; if (r.nextMonth == null) r.nextMonth = true; } else { r.apr = v ?? 0; delete r.margin; delete r.nextMonth; } r.payment = +g('payment') || undefined; }); };
+    const redraw = () => { $('#rate-rows', el).innerHTML = rateRows(); };
+    el.onchange = (e) => { if (e.target.dataset.rf === 'type') { readRates(); redraw(); } };
     el.onclick = (e) => {
+      if (e.target.closest('[data-radd]')) { readRates(); rates.push({ from: '', apr: +val('apr') || 0 }); return redraw(); }
+      const rd = e.target.closest('[data-rdel]'); if (rd) { readRates(); rates.splice(+rd.dataset.rdel, 1); return redraw(); }
       const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
       if (a === 'cancel') return closeSheet();
       if (a === 'del') { if (confirm('Delete this debt?')) { D.debts = D.debts.filter(x => x.id !== id); closeSheet(); commit(); } return; }
-      Object.assign(d, { name: val('name').trim() || 'Debt', logo: cleanLogo(val('logo')), balance: +val('balance') || 0, asOf: val('asOf') || currentKey(), apr: +val('apr') || 0, payment: +val('payment') || 0, payee: val('payee'), months: val('months') ? +val('months') : '' });
+      readRates();
+      Object.assign(d, { name: val('name').trim() || 'Debt', logo: cleanLogo(val('logo')), balance: +val('balance') || 0, balanceDate: val('balanceDate') || today(), apr: +val('apr') || 0, payment: +val('payment') || 0, payee: val('payee'), months: val('months') ? +val('months') : '', termEnd: val('termEnd') || undefined,
+        rates: rates.filter(r => r.from).sort((x, y) => x.from.localeCompare(y.from)) });
+      delete d.asOf;
       if (!id) D.debts.push(d);
       closeSheet(); commit();
     };
@@ -794,7 +806,7 @@ function exportText() {
     ...mon.map(r => `${code(r.payee)}${money(r.amount)}`), ...q.map(r => `${code(r.payee)}${money(r.amount / 3)} (Quarterly)`),
     line, `Annual Bills: ${money(sum(an.map(perYear)))}`, line, ...an.map(r => `${code(r.payee)}${money(r.amount)} - ${pad(r.months[0] || 1)}`),
     line, `Total Debt: ${money(Math.round(sum(D.debts.map(d => debtStats(d).now))))}`, line,
-    ...D.debts.map(d => { const s = debtStats(d); return `${code(d.id)}${money(Math.round(s.now))} - ${d.apr}% - ${s.full.payoff ? s.full.pts.length - 1 : '?'} Months`; }),
+    ...D.debts.map(d => { const s = debtStats(d); return `${code(d.id)}${money(Math.round(s.now))} - ${s.rateNow.apr}% - ${s.monthsToGo ?? '?'} Months`; }),
     line, 'Balance:', line];
   for (const k of yearKeys(year)) {
     for (const i of [...D.periods[k].items].sort((a, b) => a.date.localeCompare(b.date))) {
@@ -891,6 +903,7 @@ async function boot() {
   const s = await (await fetch('/api/session')).json();
   if (s.needLogin && !s.ok) return showLogin();
   await load();
+  try { const r = await api('/api/base-rate'); if (r.ok) { const j = await r.json(); BASE = { series: Core.mergeBaseRates(Core.BASE_RATE_FALLBACK, j.series), current: j.current, live: j.live }; } } catch {}
   applyTheme();
   const ck = currentKey(); selKey = ck; year = +ck.slice(0, 4);
   if (yearKeys(year).length < 2 && yearKeys(year + 1).length) year++;

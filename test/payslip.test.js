@@ -65,3 +65,24 @@ test('earnings history with a single payslip (no pay rises yet)', () => {
   assert.strictEqual(H.basic_start.date, '2026-11-23');
   for (const k of ['from', 'to']) assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(H[k]));
 });
+
+test('debts: daily interest, tracker following the base rate with a next-month lag', () => {
+  const D = { settings: { payday: 23 }, payees: {}, recurring: [], periods: {
+    '2026-12': { payday: '2026-12-18', items: [{ id: 'a', date: '2026-12-23', payee: 'M', amount: 750, kind: 'out', paid: false }] },
+    '2027-01': { payday: '2027-01-22', items: [{ id: 'b', date: '2027-01-23', payee: 'M', amount: 750, kind: 'out', paid: false }] },
+    '2027-02': { payday: '2027-02-23', items: [{ id: 'c', date: '2027-02-23', payee: 'M', amount: 750.8, kind: 'out', paid: false }] } } };
+  const d = { id: 'm', name: 'Mortgage', balance: 54751.44, balanceDate: '2026-12-03', apr: 4.56, payment: 750, payee: 'M', rates: [{ from: '2027-02-01', margin: 0.94, nextMonth: true, payment: 750.8 }] };
+  const base = [{ from: '2025-12-18', rate: 3.75 }, { from: '2026-11-05', rate: 4 }];
+  assert.strictEqual(C.rateOn(d, '2027-01-31', base).apr, 4.56);
+  assert.strictEqual(C.rateOn(d, '2027-02-01', base).apr, 4.94);
+  // a base cut on 17 Dec applies to the tracker from the 1st of the next month
+  const cut = [...base, { from: '2027-03-18', rate: 3.75 }];
+  assert.strictEqual(C.rateOn(d, '2027-03-31', cut).apr, 4.94);
+  assert.strictEqual(C.rateOn(d, '2027-04-01', cut).apr, 4.69);
+  // December: 28 days of interest at 4.56% added on 31 Dec, minus the 23 Dec payment
+  const sim = C.simulateDebt(D, d, { base });
+  const dec = sim.pts.find(p => p.date === '2026-12-31').bal;
+  const expectedDec = 54751.44 - 750 + (20 * 54751.44 + 8 * (54751.44 - 750)) * 0.0456 / 365;
+  assert.ok(Math.abs(dec - expectedDec) < 0.01, `${dec} vs ${expectedDec}`);
+  assert.ok(sim.payoff > '2033-12-31' && sim.payoff < '2034-06-01');
+});

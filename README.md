@@ -50,6 +50,12 @@ budget.example.com {
 
 To load past years, **Upload payslips** and select all the PDFs at once. They're read one by one into a review table and saved together. Or use **Import CSV** with columns `date, gross, tax, ni, pension, net` (optional: `basic, overtime, bonus, student_loan, tax_code`). Duplicates are skipped.
 
+## Debts & mortgages
+
+Each debt starts from a balance **on a date** (from a statement or your banking app). Interest is worked out **daily** and added at month end, the way UK lenders do it. Payments come off on their planned dates, and ticking them off updates **Owed today**.
+
+Add **rate changes** for new deals: either a fixed rate, or a **tracker** (Bank of England base rate + margin). The server fetches the base rate from the Bank of England every 6 hours, falling back to a built-in list of recent changes if it can't. Tracker changes can be applied from the 1st of the following month, as Nationwide does. Set a term end date to see the payment that would finish the debt on time.
+
 ## Payslips: estimated vs verified
 
 Salary payments start out **Estimated** (amber badge). On the **Pay** tab, use **Upload payslip** to add a PDF. It's read in your browser, the figures are filled in for you to check (with a live "adds up" check), and saving it:

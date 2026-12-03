@@ -122,7 +122,42 @@ function mutate(fn) {
   writing = job.catch(() => {});
   return job;
 }
-const mcp = createMcp({ read: readStore, mutate });
+// ---------- Bank of England base rate (for tracker mortgages) ----------
+const CORE = require('./lib/core');
+const BASE_FILE = path.join(DATA_DIR, 'base-rate.json');
+let baseCache = { series: [], fetchedAt: null, ok: false };
+try { baseCache = JSON.parse(fs.readFileSync(BASE_FILE, 'utf8')); } catch {}
+const BOE_URL = 'https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=01/Jan/2020&Dateto=now&SeriesCodes=IUDBEDR&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N';
+async function refreshBaseRate() {
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch(BOE_URL, { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) BudgetPlanner/1.0', Accept: 'text/csv,text/plain,*/*' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const MON = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+    const rows = [];
+    for (const line of (await r.text()).split(/\r?\n/)) {
+      const m = line.match(/^\s*"?(\d{1,2})[ \/-]([A-Za-z]{3}|\d{1,2})[ \/-](\d{4})"?\s*,\s*"?(-?[\d.]+)/);
+      if (!m) continue;
+      const mo = MON[m[2]] || +m[2]; if (!mo) continue;
+      rows.push({ date: `${m[3]}-${String(mo).padStart(2, '0')}-${m[1].padStart(2, '0')}`, rate: +m[4] });
+    }
+    rows.sort((a, b) => a.date.localeCompare(b.date));
+    const series = [];
+    for (const x of rows) if (!series.length || series[series.length - 1].rate !== x.rate) series.push({ from: x.date, rate: x.rate });
+    if (rows.length < 50) throw new Error('unexpected response (' + rows.length + ' rows)');
+    baseCache = { series, fetchedAt: new Date().toISOString(), ok: true, source: 'Bank of England (IUDBEDR)', latest: series[series.length - 1] };
+    await fsp.writeFile(BASE_FILE, JSON.stringify(baseCache));
+    console.log(`Base rate updated: ${baseCache.latest.rate}% since ${baseCache.latest.from}`);
+  } catch (e) {
+    baseCache = { ...baseCache, ok: false, error: String(e.message || e), triedAt: new Date().toISOString() };
+    console.log('Base rate fetch failed (using saved/fallback rates):', baseCache.error);
+  } finally { clearTimeout(timer); }
+}
+refreshBaseRate(); setInterval(refreshBaseRate, 6 * 3600e3).unref();
+const baseSeries = (D) => CORE.mergeBaseRates(CORE.BASE_RATE_FALLBACK, baseCache.series, D && D.baseRates);
+const baseInfo = (D) => { const series = baseSeries(D); return { series, current: series[series.length - 1], fetchedAt: baseCache.fetchedAt, live: !!baseCache.ok, error: baseCache.ok ? undefined : baseCache.error, manual: (D && D.baseRates) || [] }; };
+
+const mcp = createMcp({ read: readStore, mutate, baseInfo });
 const oauth = createOAuth({ dataDir: DATA_DIR, secret: SECRET + ':oauth', checkPassword: (p) => !!PASSWORD && typeof p === 'string' && sameHash(p, PASSWORD), redirectHosts: REDIRECT_HOSTS });
 const baseUrl = (req) => PUBLIC_URL || `${(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers['x-forwarded-host'] || req.headers.host}`;
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id' };
@@ -262,6 +297,10 @@ async function handle(req, res) {
         res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="payslip-${slip[1]}.pdf"`, 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'self'" });
         return res.end(buf);
       }
+    }
+    if (p === '/api/base-rate' && req.method === 'GET') {
+      const { series, current, fetchedAt, live, error } = baseInfo(null);
+      return send(res, 200, { series, current, fetchedAt, live, error }, { 'Cache-Control': 'no-store' });
     }
     if (p === '/api/backups' && req.method === 'GET') {
       const files = (await fsp.readdir(BACKUP_DIR)).filter(f => f.endsWith('.json')).sort().reverse();
