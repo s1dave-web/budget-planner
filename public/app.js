@@ -182,13 +182,17 @@ function render() {
 const yearSeg = () => `<div class="seg">${years().filter(y => yearKeys(y).length > 1 || y === year).map(y => `<button data-act="year" data-y="${y}" class="${y === year ? 'on' : ''}">${y}</button>`).join('')}</div>`;
 
 // ---- overview
+const openCats = new Set();
 function vOverview() {
   const ks = yearKeys(year), T = ks.map(k => ({ k, ...periodTotals(k) }));
   const inc = sum(T.map(t => t.inc)), out = sum(T.map(t => t.out)), left = inc - out, paid = sum(T.map(t => t.paidOut));
   const t = today();
   const upcoming = keys().flatMap(k => D.periods[k].items.map(i => ({ ...i, k }))).filter(i => i.kind === 'out' && !i.paid && i.date >= t).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 7);
-  const cats = {};
-  for (const k of ks) for (const i of D.periods[k].items) if (i.kind === 'out') { const c = payee(i.payee).category || 'Other'; cats[c] = (cats[c] || 0) + i.amount; }
+  const cats = {}, catPayees = {};
+  for (const k of ks) for (const i of D.periods[k].items) if (i.kind === 'out') {
+    const c = payee(i.payee).category || 'Other'; cats[c] = (cats[c] || 0) + i.amount;
+    const cp = (catPayees[c] ||= {}), e = (cp[i.payee] ||= { code: i.payee, amount: 0, count: 0 }); e.amount += i.amount; e.count++;
+  }
   const catList = Object.entries(cats).sort((a, b) => b[1] - a[1]), catMax = catList[0]?.[1] || 1;
   const debtNow = sum(D.debts.map(d => debtStats(d).now)), debtEnd = sum(D.debts.map(d => debtStats(d).endOf(year)));
   return `
@@ -204,7 +208,11 @@ function vOverview() {
   </div>
   <div class="grid g2" style="margin-top:14px">
     <div><h2>Coming up</h2><div class="list">${upcoming.length ? upcoming.map(i => itemRow(i, i.k)).join('') : '<div class="empty">Nothing due 🎉</div>'}</div></div>
-    <div><h2>Where it goes in ${year}</h2><div class="card">${catList.map(([c, v]) => `<div class="cat-row"><span>${esc(c)}</span><div class="bar"><i style="width:${v / catMax * 100}%;background:${CATS[c] || CATS.Other}"></i></div><span class="amt num">${money(v)}</span></div>`).join('') || '<div class="empty">No outgoings yet</div>'}</div>
+    <div><h2>Where it goes in ${year}</h2><div class="card">${catList.map(([c, v]) => {
+      const open = openCats.has(c), list = Object.values(catPayees[c] || {}).sort((x, y) => y.amount - x.amount);
+      return `<div class="cat ${open ? 'open' : ''}"><button class="cat-row" data-act="cat" data-c="${esc(c)}" aria-expanded="${open}"><span><i class="chev">›</i>${esc(c)} <small class="sub">${list.length}</small></span><div class="bar"><i style="width:${v / catMax * 100}%;background:${CATS[c] || CATS.Other}"></i></div><span class="amt num">${money(Math.round(v))}</span></button>
+        ${open ? `<div class="cat-items">${list.map(e => { const p = payee(e.code); return `<div class="cat-item">${logo(p, 'sm')}<span class="nm">${esc(p.name)}<small class="sub">${e.count === 1 ? 'once' : e.count + ' payments'}${e.count > 1 ? `, ~${money(Math.round(e.amount / e.count * 100) / 100)} each` : ''}</small></span><span class="amt num">${money(Math.round(e.amount * 100) / 100)}</span></div>`; }).join('')}</div>` : ''}</div>`;
+    }).join('') || '<div class="empty">No outgoings yet</div>'}</div>
       <h2>Debt</h2><div class="card grid g3" data-act="nav" data-v="debts" style="cursor:pointer">
         <div class="stat"><div class="label">Now</div><div class="value num">${money(Math.round(debtNow))}</div></div>
         <div class="stat"><div class="label">End of ${year}</div><div class="value num pos">${money(Math.round(debtEnd))}</div><div class="hint">${money(Math.round(debtNow - debtEnd))} cleared</div></div>
@@ -872,6 +880,7 @@ document.addEventListener('click', async (e) => {
   e.preventDefault();
   switch (a) {
     case 'year': year = +el.dataset.y; render(); break;
+    case 'cat': { const c = el.dataset.c; openCats.has(c) ? openCats.delete(c) : openCats.add(c); render(); break; }
     case 'nav': go(el.dataset.v); break;
     case 'goto': selKey = k; year = +k.slice(0, 4); view === 'month' ? render() : go('month'); break;
     case 'toggle-paid': { e.stopPropagation(); const it = D.periods[k].items.find(i => i.id === el.dataset.id); it.paid = !it.paid; commit(); break; }
