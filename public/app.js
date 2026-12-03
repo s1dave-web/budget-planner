@@ -417,7 +417,7 @@ function solarPart() {
   <div class="card" style="margin-top:14px">
     <div class="head" style="margin-bottom:8px"><b class="note-hand" style="font-size:22px">Saved each month</b><div class="row-btns"><button class="btn sm" data-act="solar-month">＋ Add a month</button><button class="btn sm ghost" data-act="solar-edit">Settings</button></div></div>
     ${last.length ? `<div class="pbars">${last.map(m => `<div class="pb" title="${m.method === 'bills' ? `Would have cost ${money(m.without_system, { pence: true })}, actually ${money(m.actual_cost, { pence: true })}` : `${m.generated} kWh generated, ${m.exported} exported`}"><div class="stack" style="height:${m.saving / mx * 100}%"><i style="flex:1;background:var(--gold)"></i></div><small>${keyLabel(m.month)} ${m.month.slice(2, 4)}<br><b>${money(Math.round(m.saving))}</b></small></div>`).join('')}</div>`
-      : `<p class="sub">No months yet. ${S.ha ? 'Home Assistant readings will start filling this in.' : 'Add months by hand, or connect Home Assistant in Settings to fill them in automatically.'}</p>`}
+      : `<p class="sub">No months yet. Add months by hand, or connect Home Assistant in Settings and they’ll fill in automatically.</p>`}
     <p class="sub">${S.months.some(m => m.method === 'bills') || S.baseline_rate ? `Saving = what the house used at the standard rate (${S.baseline_rate ?? '?'}p, the price cap) − what the grid actually cost after export payments. That includes the battery’s cheap-rate charging.` : `Saving = solar you used yourself × ${S.import_rate ?? '?'}p + exported × ${S.export_rate ?? '?'}p. Battery charging from the grid isn’t counted.`}</p>
   </div>`;
 }
