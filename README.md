@@ -66,6 +66,17 @@ Salary payments start out **Estimated** (amber badge). On the **Pay** tab, use *
 
 Scanned or image-only PDFs have no text to read, so use **Enter manually** for those. Via the Claude connector you can also drop a payslip into a chat and ask Claude to record it (`record_payslip`).
 
+## Reminders (phone notifications)
+
+Settings → Reminders → **Turn on for this device**, then allow notifications. Do this once on each phone or computer you want reminders on.
+
+- **Bills due today**, with **✓ Mark paid** and **Remind me tomorrow** buttons that work straight from the notification
+- **Not ticked off the day after**: "Did Octopus Energy £80 go out?"
+- **Payday**, with a nudge to upload your payslip
+- **Sunday summary** of the week ahead
+
+Reminders go out once a day at the time you choose (UK time). Push keys are generated on first run and stored in the data volume. **Android:** works in Chrome, installed or not. **iPhone:** Add to Home Screen first, then turn reminders on from the installed app (iOS 16.4+).
+
 ## Connect Claude (MCP)
 
 The container also serves an MCP connector at `https://your-domain/mcp`, so you can ask Claude things like *"what's left over in March?"*, *"car insurance went up to £410"*, or *"tick off this month's mortgage"*.

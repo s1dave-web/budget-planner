@@ -183,6 +183,7 @@ function render() {
   catch (e) { console.error(e); main.innerHTML = `<div class="card taped" style="margin-top:20px"><div class="empty">Something went wrong showing this page.</div><p class="sub" style="text-align:center">${esc(e.message)} — the other pages still work. Please report this so it can be fixed.</p></div>`; }
   if (view === 'month') $('.chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   if (view === 'pay') payLive();
+  if (view === 'settings') refreshPushUI();
 }
 const yearSeg = () => `<div class="seg">${years().filter(y => yearKeys(y).length > 1 || y === year).map(y => `<button data-act="year" data-y="${y}" class="${y === year ? 'on' : ''}">${y}</button>`).join('')}</div>`;
 
@@ -476,12 +477,61 @@ function vSettings() {
       <div class="field"><label>Theme</label><div class="seg">${['auto', 'light', 'dark'].map(t => `<button data-act="theme" data-t="${t}" class="${th === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
       <div class="field"><label>Usual payday (day of month)</label><input type="number" min="1" max="31" id="set-payday" value="${esc(D.settings.payday)}"><div class="help">Used for new months. Weekend paydays move to the Friday before.</div></div>
     </div>
+    <div class="card taped" style="grid-column:1/-1">
+      <div class="head" style="margin-bottom:8px;align-items:center"><div><b style="font:600 20px var(--serif)">Reminders</b><div class="sub">Notifications on your phone for bills due, bills not yet ticked off, and payday.</div></div><div id="push-device" class="row-btns"></div></div>
+      <div class="grid g2" style="gap:6px 24px">
+        <div>
+          ${[['dueToday', 'Bills due today', 'with “Mark paid” and “Remind me tomorrow” buttons'], ['overdue', 'Not ticked off the day after', '“Did Octopus Energy £80 go out?”'], ['payday', 'Payday', 'and a nudge to upload your payslip'], ['weekly', 'Sunday summary', 'bills coming up in the next 7 days']].map(([k, l, h]) => `<label class="toggle" style="margin-bottom:10px"><input type="checkbox" data-notify="${k}" ${NS()[k] ? 'checked' : ''}><span><b>${l}</b><br><span class="sub">${h}</span></span></label>`).join('')}
+        </div>
+        <div>
+          <div class="field"><label>Send reminders at</label><input type="time" data-notify="time" value="${esc(NS().time)}" style="max-width:160px"><div class="help">Once a day, UK time</div></div>
+          <label class="toggle"><input type="checkbox" data-notify="enabled" ${NS().enabled ? 'checked' : ''}> Reminders switched on</label>
+          <div class="row-btns"><button class="btn sm" data-act="push-test">Send a test</button><button class="btn sm" data-act="push-run">Send today’s reminders now</button></div>
+          <p class="sub" id="push-devices" style="margin-top:10px"></p>
+        </div>
+      </div>
+    </div>
     <div class="card">
       <b>Backup & export</b><p class="sub">The server also keeps the last 50 versions automatically (in the data volume, under <code>backups/</code>).</p>
       <div class="row-btns"><button class="btn" data-act="export">Download JSON</button><button class="btn" data-act="export-txt">Export as text (old format)</button><label class="btn">Import JSON<input type="file" id="import" accept=".json,application/json" hidden></label></div>
       <div class="row-btns" style="margin-top:18px"><button class="btn danger" data-act="logout">Log out</button></div>
     </div>
   </div>`;
+}
+
+// ---------------------------------------------------------------- reminders (web push)
+const NOTIFY_DEFAULTS = { enabled: true, time: '09:00', dueToday: true, overdue: true, payday: true, weekly: true };
+const NS = () => ({ ...NOTIFY_DEFAULTS, ...(D.settings.notify || {}) });
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const b64u8 = (s) => { const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function pushSub() { const reg = await navigator.serviceWorker.getRegistration('/'); return reg ? reg.pushManager.getSubscription() : null; }
+async function refreshPushUI() {
+  const el = $('#push-device'), dv = $('#push-devices'); if (!el) return;
+  try { const st = await (await api('/api/push/status')).json(); if (dv) dv.textContent = st.devices.length ? `${st.devices.length} device${st.devices.length > 1 ? 's' : ''} signed up${st.lastRun ? ` · last sent ${fmtDate(st.lastRun)}` : ''}.` : 'No devices signed up yet.'; } catch {}
+  if (!pushSupported()) { el.innerHTML = `<span class="sub">${isIOS() && !standalone() ? 'On iPhone: Share → Add to Home Screen, then open the app from there to turn on reminders.' : 'This browser doesn’t support notifications.'}</span>`; return; }
+  if (Notification.permission === 'denied') { el.innerHTML = '<span class="sub neg">Notifications are blocked for this site — allow them in your browser’s site settings.</span>'; return; }
+  const sub = await pushSub().catch(() => null);
+  el.innerHTML = sub ? '<span class="badge ok">On for this device</span><button class="btn sm ghost" data-act="push-off">Turn off here</button>' : '<button class="btn primary" data-act="push-on">🔔 Turn on for this device</button>';
+}
+async function pushOn() {
+  try {
+    if (await Notification.requestPermission() !== 'granted') { toast('Notifications weren’t allowed'); return refreshPushUI(); }
+    const reg = await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready;
+    const { publicKey } = await (await api('/api/push/key')).json();
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u8(publicKey) });
+    const r = await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+    if (!r.ok) throw new Error((await r.json()).error);
+    await api('/api/push/test', { method: 'POST' });
+    toast('Reminders on — a test notification is on its way');
+  } catch (e) { toast('Couldn’t turn on reminders: ' + e.message); }
+  refreshPushUI();
+}
+async function pushOff() {
+  const sub = await pushSub().catch(() => null);
+  if (sub) { await api('/api/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+  toast('Reminders off for this device'); refreshPushUI();
 }
 
 // ---------------------------------------------------------------- sheets (edit dialogs)
@@ -853,6 +903,10 @@ document.addEventListener('click', async (e) => {
       const r = D.recurring.find(r => r.payee === 'SALARY'), amt = Math.round(calcPay(D.pay).take / 12 * 100) / 100;
       if (r) { r.amount = amt; commit(); toast('Recurring salary updated (existing months unchanged)'); } break;
     }
+    case 'push-on': pushOn(); break;
+    case 'push-off': pushOff(); break;
+    case 'push-test': { const r = await (await api('/api/push/test', { method: 'POST' })).json(); toast(r.sent ? `Test sent to ${r.sent} device${r.sent > 1 ? 's' : ''}` : 'No devices signed up — turn reminders on first'); break; }
+    case 'push-run': { const r = await (await api('/api/push/run', { method: 'POST' })).json(); toast(r.planned.length ? `Sent: ${r.planned.join(' · ')}` : 'Nothing due today — no reminders to send'); break; }
     case 'theme': D.settings.theme = el.dataset.t; applyTheme(); commit(); break;
     case 'export': download(`budget-${today()}.json`, JSON.stringify(D, null, 1), 'application/json'); break;
     case 'export-txt': exportText(); break;
@@ -868,6 +922,8 @@ main.addEventListener('input', (e) => {
   if (e.target.id === 'set-payday') { const v = Math.max(1, Math.min(31, +e.target.value || 23)); D.settings.payday = v; dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); }
 });
 main.addEventListener('change', async (e) => {
+  const nk = e.target.dataset?.notify;
+  if (nk) { D.settings.notify = { ...NS(), [nk]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }; commit(); return; }
   if (e.target.id === 'slip-file') { const fs = [...e.target.files]; e.target.value = ''; return importPdfs(fs); }
   if (e.target.id === 'slip-csv') { const f = e.target.files[0]; e.target.value = ''; return f && importCsv(f); }
   if (e.target.id !== 'import' || !e.target.files[0]) return;
@@ -905,6 +961,7 @@ async function boot() {
   await load();
   try { const r = await api('/api/base-rate'); if (r.ok) { const j = await r.json(); BASE = { series: Core.mergeBaseRates(Core.BASE_RATE_FALLBACK, j.series), current: j.current, live: j.live }; } } catch {}
   applyTheme();
+  if (pushSupported() && Notification.permission === 'granted') navigator.serviceWorker.register('/sw.js').catch(() => {});
   const ck = currentKey(); selKey = ck; year = +ck.slice(0, 4);
   if (yearKeys(year).length < 2 && yearKeys(year + 1).length) year++;
   const h = location.hash.slice(1); if (['overview', 'month', 'bills', 'debts', 'pay', 'settings'].includes(h)) view = h;

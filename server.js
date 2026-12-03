@@ -158,6 +158,8 @@ const baseSeries = (D) => CORE.mergeBaseRates(CORE.BASE_RATE_FALLBACK, baseCache
 const baseInfo = (D) => { const series = baseSeries(D); return { series, current: series[series.length - 1], fetchedAt: baseCache.fetchedAt, live: !!baseCache.ok, error: baseCache.ok ? undefined : baseCache.error, manual: (D && D.baseRates) || [] }; };
 
 const mcp = createMcp({ read: readStore, mutate, baseInfo });
+const { createNotifier } = require('./lib/notify');
+const notifier = createNotifier({ dataDir: DATA_DIR, readStore, mutate, secret: SECRET, contact: process.env.PUSH_CONTACT });
 const oauth = createOAuth({ dataDir: DATA_DIR, secret: SECRET + ':oauth', checkPassword: (p) => !!PASSWORD && typeof p === 'string' && sameHash(p, PASSWORD), redirectHosts: REDIRECT_HOSTS });
 const baseUrl = (req) => PUBLIC_URL || `${(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers['x-forwarded-host'] || req.headers.host}`;
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id' };
@@ -262,8 +264,23 @@ async function handle(req, res) {
   if (p === '/api/logout' && req.method === 'POST')
     return send(res, 200, { ok: true }, { 'Set-Cookie': 'bp_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
 
+  if (p === '/api/notify/action' && req.method === 'POST') {
+    const b = await readBody(req, 4e3).catch(() => ({}));
+    const r = await notifier.action(b.token, b.action);
+    return send(res, r.status, r.body);
+  }
+
   if (p.startsWith('/api/')) {
     if (!authed(req)) return send(res, 401, { error: 'login required' });
+    if (p === '/api/push/key') return send(res, 200, { publicKey: notifier.publicKey });
+    if (p === '/api/push/status') return send(res, 200, notifier.status());
+    if (p === '/api/push/subscribe' && req.method === 'POST') {
+      const b = await readBody(req, 8e3).catch(() => null);
+      try { await notifier.subscribe(b && b.subscription, req.headers['user-agent']); return send(res, 200, { ok: true }); } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/push/unsubscribe' && req.method === 'POST') { const b = await readBody(req, 8e3).catch(() => ({})); await notifier.unsubscribe(b.endpoint); return send(res, 200, { ok: true }); }
+    if (p === '/api/push/test' && req.method === 'POST') return send(res, 200, { sent: await notifier.test() });
+    if (p === '/api/push/run' && req.method === 'POST') return send(res, 200, await notifier.run({ force: true }));
 
     if (p === '/api/data' && req.method === 'GET') {
       return send(res, 200, await fsp.readFile(DATA_FILE, 'utf8'), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
