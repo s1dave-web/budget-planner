@@ -788,12 +788,20 @@ function applyTheme() { const t = D?.settings?.theme || 'auto'; if (t === 'auto'
 
 // ---------------------------------------------------------------- login & boot
 function showLogin() {
-  $('#nav').hidden = true;
-  main.innerHTML = `<div class="login"><form class="card" id="login"><img src="/icon.svg" alt=""><h1 style="font-size:22px">Budget Planner</h1><input type="password" name="pw" placeholder="Password" autocomplete="current-password" autofocus><button class="btn primary">Unlock</button><p class="sub" id="lerr"></p></form></div>`;
-  $('#login').onsubmit = async (e) => {
-    e.preventDefault(); $('#lerr').textContent = 'Checking…';
-    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: e.target.pw.value }) });
-    if (r.ok) { $('#nav').hidden = false; boot(); } else $('#lerr').textContent = 'Wrong password';
+  $('#nav').hidden = true; document.body.classList.add('locked');
+  main.innerHTML = `<div class="login"><form class="card" id="login" autocomplete="on">
+    <img src="/icon.svg" alt=""><h1>Budget Planner</h1><p class="sub">Enter your password to continue</p>
+    <input type="password" name="pw" placeholder="Password" autocomplete="current-password" aria-label="Password" required autofocus>
+    <button class="btn primary">Unlock</button><p class="lerr" id="lerr" role="alert"></p></form></div>`;
+  const f = $('#login');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking…'; $('#lerr').textContent = '';
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: f.pw.value }) }).catch(() => null);
+    if (r?.ok) { $('#nav').hidden = false; document.body.classList.remove('locked'); return boot(); }
+    btn.disabled = false; btn.textContent = 'Unlock';
+    $('#lerr').textContent = r ? 'Wrong password' : 'Can’t reach the server';
+    f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake'); f.pw.select();
   };
 }
 async function boot() {
