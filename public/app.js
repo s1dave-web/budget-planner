@@ -418,7 +418,7 @@ function solarPart() {
     <div class="head" style="margin-bottom:8px"><b class="note-hand" style="font-size:22px">Saved each month</b><div class="row-btns"><button class="btn sm" data-act="solar-month">＋ Add a month</button><button class="btn sm ghost" data-act="solar-edit">Settings</button></div></div>
     ${last.length ? `<div class="pbars">${last.map(m => `<div class="pb" title="${m.method === 'bills' ? `Would have cost ${money(m.without_system, { pence: true })}, actually ${money(m.actual_cost, { pence: true })}` : `${m.generated} kWh generated, ${m.exported} exported`}"><div class="stack" style="height:${m.saving / mx * 100}%"><i style="flex:1;background:var(--gold)"></i></div><small>${keyLabel(m.month)} ${m.month.slice(2, 4)}<br><b>${money(Math.round(m.saving))}</b></small></div>`).join('')}</div>`
       : `<p class="sub">No months yet. Add months by hand, or connect Home Assistant in Settings and they’ll fill in automatically.</p>`}
-    <p class="sub">${S.months.some(m => m.method === 'bills') || S.baseline_rate ? `Saving = what the house used at the standard rate (${S.baseline_rate ?? '?'}p, the price cap) − what the grid actually cost after export payments. That includes the battery’s cheap-rate charging.` : `Saving = solar you used yourself × ${S.import_rate ?? '?'}p + exported × ${S.export_rate ?? '?'}p. Battery charging from the grid isn’t counted.`}</p>
+    <p class="sub">${S.months.some(m => m.method === 'bills') || S.baseline_rate ? `Saving = what the house used at the standard rate${S.tariff ? ` (Octopus’s standard tariff for your area, ${S.baseline_now}p now — updated automatically)` : ` (${S.baseline_now ?? '?'}p)`} − what the grid actually cost after export payments. That includes the battery’s cheap-rate charging.${S.synced ? ` Synced from Home Assistant ${ago(S.synced)}.` : ''}` : `Saving = solar you used yourself × ${S.import_rate ?? '?'}p + exported × ${S.export_rate ?? '?'}p. Battery charging from the grid isn’t counted.`}</p>
   </div>`;
 }
 function solarEdit() {
@@ -426,7 +426,7 @@ function solarEdit() {
   openSheet(`<h3>Solar panels</h3>
     <div class="frow">${F('System cost (£)', `<input name="cost" type="number" step="1" value="${esc(S.cost ?? '')}">`)}${F('Installed', `<input name="installed" type="date" value="${esc(S.installed || '')}">`)}</div>
     <div class="frow">${F('Electricity price (p/kWh)', `<input name="import_rate" type="number" step="0.01" value="${esc(S.import_rate ?? '')}">`, 'What you’d pay to import')}${F('Export price (p/kWh)', `<input name="export_rate" type="number" step="0.01" value="${esc(S.export_rate ?? '')}">`, 'What you’re paid for export')}</div>
-    <div class="frow">${F('Standard tariff (p/kWh)', `<input name="baseline_rate" type="number" step="0.01" value="${esc(S.baseline_rate ?? '')}" placeholder="e.g. 26.32">`, 'What a normal tariff would charge — the price cap rate. Used to work out what you’d pay with no panels or battery.')}<div></div></div>
+    <div class="frow">${F('Standard tariff (p/kWh)', `<input name="baseline_rate" type="number" step="0.01" value="${esc(S.baseline_rate ?? '')}" placeholder="${S.tariff ? 'automatic' : 'e.g. 26.32'}">`, S.tariff ? `Automatic: Octopus’s standard tariff for region ${esc(S.tariff.region)}, fetched daily. Only used if that can’t be fetched.` : 'What a normal tariff would charge. Set automatically once Home Assistant is connected.')}<div></div></div>
     <div class="frow">${F('Saved before tracking (£)', `<input name="saved_before" type="number" step="1" value="${esc(S.saved_before ?? '')}" placeholder="0">`)}${F('Expected saving a year (£)', `<input name="expected_yearly" type="number" step="1" value="${esc(S.expected_yearly ?? '')}" placeholder="used until real months exist">`)}</div>
     <div class="frow">${F('Paid for with', `<select name="debt"><option value="">—</option>${D.debts.map(d => `<option value="${esc(d.id)}" ${S.debt === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>`)}<div></div></div>
     <div class="sheet-actions">${S.cost ? '<button class="btn danger" data-s="del">Remove</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
@@ -558,8 +558,8 @@ async function fillIntegrations() {
       ? `<p class="sub" style="margin-top:0">Connected (key ${esc(ts.keyHint)}). Last sync ${ago(ts.lastSync)}${ts.lastError ? ` · <span class="neg">${esc(ts.lastError)}</span>` : ''}. Syncs every 6 hours.</p><div class="row-btns"><button class="btn sm primary" data-act="t212-sync">Sync now</button><button class="btn sm" data-act="t212-setup">Change key</button><button class="btn sm ghost danger" data-act="t212-off">Disconnect</button></div>`
       : `<p class="sub" style="margin-top:0">Keeps your Stocks ISA value, fund split, deposits (for the ISA allowance) and dividends up to date. The SIPP and Cash ISA aren’t in Trading 212’s API yet.</p><button class="btn sm primary" data-act="t212-setup">Connect</button>`;
     if (h) h.innerHTML = hs.configured
-      ? `<p class="sub" style="margin-top:0">Reading <code>${esc(hs.generated)}</code>${hs.exported ? ` and <code>${esc(hs.exported)}</code>` : ''} hourly. ${hs.last ? `Last: ${Math.round(hs.last.g)} kWh generated in total, ${ago(hs.last.at)}.` : ''}${hs.lastError ? ` <span class="neg">${esc(hs.lastError)}</span>` : ''}</p><div class="row-btns"><button class="btn sm" data-act="ha-setup">Change</button><button class="btn sm ghost danger" data-act="ha-off">Disconnect</button></div>`
-      : `<p class="sub" style="margin-top:0">Fills in solar months automatically from your inverter’s lifetime kWh sensors.</p><button class="btn sm primary" data-act="ha-setup">Connect</button>`;
+      ? `<p class="sub" style="margin-top:0">Monthly figures sync every hour${hs.lastSync ? ` · last ${ago(hs.lastSync)}` : ''}${hs.region ? ` · Octopus region ${esc(hs.region)}` : ''}.${hs.consumption && hs.import_cost ? '' : ' <span class="neg">Add the house consumption and grid cost sensors for the full saving.</span>'}${hs.lastError ? ` <span class="neg">${esc(hs.lastError)}</span>` : ''}</p><div class="row-btns"><button class="btn sm primary" data-act="ha-sync">Sync now</button><button class="btn sm" data-act="ha-setup">Change</button><button class="btn sm ghost danger" data-act="ha-off">Disconnect</button></div>`
+      : `<p class="sub" style="margin-top:0">Fills in solar savings every month automatically — history included — from Home Assistant’s energy statistics.</p><button class="btn sm primary" data-act="ha-setup">Connect</button>`;
   } catch {}
 }
 function t212Setup() {
@@ -582,10 +582,10 @@ function t212Setup() {
 }
 function haSetup() {
   openSheet(`<h3>Connect Home Assistant</h3>
-    <p class="sub" style="margin-top:-8px">Your server reads two lifetime energy counters every hour and adds the difference to this month. Create a token in Home Assistant under <b>Profile → Security → Long-lived access tokens</b>.</p>
+    <p class="sub" style="margin-top:-8px">Your server reads each month’s totals from Home Assistant’s long-term statistics every hour, back to the install date. Create a token under <b>Profile → Security → Long-lived access tokens</b>. Leave the sensors blank to use your Energy dashboard’s settings.</p>
     <div class="frow">${F('Home Assistant address', `<input name="url" placeholder="https://ha.example.com">`)}${F('Access token', `<input name="token" type="password" autocomplete="off" placeholder="unchanged if left empty">`)}</div>
     <div class="frow">${F('Solar generated (total kWh)', `<input name="generated" placeholder="sensor.lux_solar_output_total">`)}${F('Exported to grid (total kWh)', `<input name="exported" placeholder="sensor.lux_power_to_grid_total">`)}</div>
-    <p class="sub" style="margin:4px 0 8px">For the most accurate saving (it counts the battery too), add these — the Energy dashboard creates the cost ones:</p>
+    <p class="sub" style="margin:4px 0 8px">For the full saving (it counts the battery too):</p>
     <div class="frow">${F('House consumption (total kWh)', `<input name="consumption" placeholder="sensor.lux_home_consumption_total">`)}${F('Grid import cost (total £)', `<input name="import_cost" placeholder="sensor.lux_power_from_grid_total_cost">`)}</div>
     <div class="frow">${F('Export earnings (total £)', `<input name="export_value" placeholder="sensor.lux_power_to_grid_total_compensation">`)}<div></div></div>
     <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Connect</button></div>`, async (el) => {
@@ -595,7 +595,7 @@ function haSetup() {
       if (s === 'cancel') return closeSheet();
       const r = await api('/api/solar-ha', { method: 'PUT', body: JSON.stringify({ url: val('url'), token: val('token'), generated: val('generated'), exported: val('exported'), consumption: val('consumption'), import_cost: val('import_cost'), export_value: val('export_value') }) }); const j = await r.json();
       if (!r.ok) return toast(j.error || 'Failed');
-      closeSheet(); toast(`Connected: ${Math.round(j.generated_now)} kWh generated so far`); render();
+      closeSheet(); toast(`Connected — ${j.months} months synced${j.region ? `, region ${j.region}` : ''}`); await refreshFromServer();
     };
   });
 }
@@ -1347,6 +1347,7 @@ document.addEventListener('click', async (e) => {
     case 't212-setup': t212Setup(); break;
     case 'ha-setup': haSetup(); break;
     case 't212-sync': { toast('Syncing with Trading 212…'); const r = await api('/api/t212/sync', { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Trading 212: ${money(j.value, { pence: true })}`); await refreshFromServer(); } break; }
+    case 'ha-sync': { toast('Syncing with Home Assistant…'); const r = await api('/api/solar-ha/poll', { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Synced ${j.last?.months ?? 0} months`); await refreshFromServer(); fillIntegrations(); } break; }
     case 't212-off': if (confirm('Disconnect Trading 212? The account and its history stay.')) { await api('/api/t212', { method: 'DELETE' }); fillIntegrations(); } break;
     case 'ha-off': if (confirm('Disconnect Home Assistant? Months already recorded stay.')) { await api('/api/solar-ha', { method: 'DELETE' }); fillIntegrations(); } break;
     case 'sv-bal': editBalance(el.dataset.id); break;

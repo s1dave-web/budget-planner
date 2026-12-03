@@ -242,7 +242,7 @@ const { createT212 } = require('./lib/t212');
 const { createSolarHA } = require('./lib/solarha');
 const t212 = createT212({ dataDir: DATA_DIR, mutate });
 const solarHA = createSolarHA({ dataDir: DATA_DIR, mutate });
-t212.start(); solarHA.start();
+t212.start(); solarHA.start(async () => (await readStore()).data);
 const mcp = createMcp({ read: readStore, mutate, baseInfo, t212, solarHA });
 const { createNotifier } = require('./lib/notify');
 const notifier = createNotifier({ dataDir: DATA_DIR, readStore, mutate, secret: SECRET, contact: process.env.PUSH_CONTACT });

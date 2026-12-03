@@ -88,10 +88,9 @@ Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an
 - **What if I overpay?** On each debt with interest: an extra amount each month and/or a lump sum. It shows the new payoff date, how much sooner, the interest saved, and a comparison with investing the same money instead.
 - **Retirement** (Savings page): pension pots projected to your retirement age in today's money. It shows the 25% tax-free lump sum, the income from drawdown and the State Pension (£12,548 a year in 2026/27). The assumptions are editable.
 - **Base-rate alerts**: when the Bank of England changes Bank Rate you get a push notification with the new rate for each tracker debt and its estimated payment. It can be turned off under Reminders.
-- **Solar payback** (Debts page):
-  - Enter the system cost and your import and export prices, then add months by hand, or connect Home Assistant under Settings.
-  - With Home Assistant connected, the server reads two lifetime kWh sensors hourly (e.g. `sensor.lux_solar_output_total` and `sensor.lux_power_to_grid_total`) and adds the difference to the month.
-  - Saving = (generated − exported) × import price + exported × export price.
+- **Solar payback** (Debts page): connect Home Assistant under Settings. Every hour the server reads each month's totals from Home Assistant's long-term statistics, back to the install date, so history fills itself in. It reads solar generated, exported, house consumption, grid import cost and export earnings; any sensor you leave blank comes from your Energy dashboard settings.
+  - The saving is what the house used, at the standard tariff, minus what the grid actually cost after export payments. That counts the battery's cheap-rate charging too.
+  - The standard tariff comes from Octopus's public API: Flexible Octopus, Direct Debit, for your region. The region is detected from the Octopus Energy integration. It follows the Ofgem price cap and updates by itself each quarter.
 
 ## Payslips: estimated vs verified
 

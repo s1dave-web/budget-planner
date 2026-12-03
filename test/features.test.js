@@ -111,3 +111,11 @@ test('pay breakdown: overtime, bonus and other extra pay from payslips', () => {
   assert.deepStrictEqual(P.extras.map(e => e.id), ['a', 'c']);
   assert.strictEqual(P.months.find(m => m.id === 'd').extra, 0); assert.strictEqual(y.holiday_sold, 62.92);
 });
+
+test('standard tariff per month is the day-weighted fetched rate', () => {
+  const S = { tariff: { rates: [{ from: '2026-07-01', to: '2026-10-01', rate: 27.66 }, { from: '2026-10-01', to: null, rate: 27.86 }] } };
+  assert.strictEqual(C.monthRate(S, '2026-08'), 27.66);
+  assert.strictEqual(C.monthRate(S, '2026-12'), 27.86);
+  const D = { solar: { cost: 10000, ...S, entries: [{ month: '2026-11', generated: 154.6, exported: 113.2, consumption: 606, import_cost: 54.34, export_value: 13.58 }] } };
+  assert.strictEqual(C.solarSummary(D).months[0].without_system, 168.83);
+});
