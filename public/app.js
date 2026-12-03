@@ -646,17 +646,17 @@ function editPayday() {
 
 // ---------------------------------------------------------------- payslips
 let pdfjs = null;
-async function pdfLines(bytes) {
+async function pdfItems(bytes) {
   if (!pdfjs) { pdfjs = await import('/vendor/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs'; }
   const doc = await pdfjs.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise;
   const items = [];
   for (let n = 1; n <= Math.min(doc.numPages, 3); n++) {
     const tc = await (await doc.getPage(n)).getTextContent();
-    for (const it of tc.items) if (it.str && it.str.trim()) items.push({ page: n, x: it.transform[4], y: it.transform[5], s: it.str.trim() });
+    for (const it of tc.items) if (it.str && it.str.trim()) items.push({ page: n, x: it.transform[4], y: it.transform[5], w: it.width, s: it.str.trim() });
   }
-  const lines = Core.linesFromItems(items);
-  return lines;
+  return items;
 }
+const readSlip = async (file) => Core.parsePayslipItems(await pdfItems(new Uint8Array(await file.arrayBuffer())), D.pay.pensionType === 'sacrifice');
 function editSlip(id, prefill, file) {
   const ex = id ? D.payslips.find(x => x.id === id) : null;
   const s = ex || { id: uid().replace(/[^a-z0-9]/g, '').padEnd(10, '0'), payDate: today(), taxCode: '', gross: 0, tax: 0, ni: 0, pension: 0, pensionSacrifice: D.pay.pensionType === 'sacrifice', studentLoan: 0, other: 0, net: 0, note: '', ...(prefill?.fields || {}) };
@@ -721,7 +721,7 @@ async function uploadSlip(file) {
   if (file.size > 10e6) return toast('That PDF is over 10MB');
   toast('Reading payslip…');
   let parsed = { fields: {}, found: 0 };
-  try { parsed = Core.parsePayslip(await pdfLines(new Uint8Array(await file.arrayBuffer())), D.pay.pensionType === 'sacrifice'); }
+  try { parsed = await readSlip(file); }
   catch (e) { console.warn(e); toast('Couldn’t read text from that PDF — enter the figures by hand'); }
   editSlip(null, parsed, file);
 }
@@ -784,7 +784,7 @@ async function importPdfs(files) {
   const b = batch;
   for (const r of b.rows) {
     if (b.cancelled) return;
-    try { r.f = r.file.size > 10e6 ? null : Core.parsePayslip(await pdfLines(new Uint8Array(await r.file.arrayBuffer())), D.pay.pensionType === 'sacrifice').fields; } catch { r.f = null; }
+    try { r.f = r.file.size > 10e6 ? null : (await readSlip(r.file)).fields; } catch { r.f = null; }
     classifyRow(r); renderBatch();
   }
   b.reading = false; renderBatch();

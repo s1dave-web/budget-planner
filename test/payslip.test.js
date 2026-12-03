@@ -86,3 +86,17 @@ test('debts: daily interest, tracker following the base rate with a next-month l
   assert.ok(Math.abs(dec - expectedDec) < 0.01, `${dec} vs ${expectedDec}`);
   assert.ok(sim.payoff > '2033-12-31' && sim.payoff < '2034-06-01');
 });
+
+test('older payroll layouts (positions on the page decide which number belongs to which label)', () => {
+  const a = C.parsePayslipItems(require('./fixtures/older-inline-layout.json').items, false);
+  assert.ok(a.addsUp);
+  assert.deepStrictEqual([a.fields.payDate, a.fields.taxCode, a.fields.gross, a.fields.tax, a.fields.ni, a.fields.pension, a.fields.pensionSacrifice, a.fields.net, a.fields.basic, a.fields.overtime],
+    ['2020-01-31', '1250L', 1990, 200, 160, 100, true, 1630, 2000, 90]);
+  const b = C.parsePayslipItems(require('./fixtures/older-split-layout.json').items, false);
+  assert.ok(b.addsUp);
+  assert.deepStrictEqual([b.fields.payDate, b.fields.taxCode, b.fields.gross, b.fields.tax, b.fields.ni, b.fields.pension, b.fields.pensionSacrifice, b.fields.net, b.fields.basic],
+    ['2021-01-31', '1282L', 1950, 150, 140, 100, true, 1660, 2000]);
+  // the newer layout still reads the same through the position-aware reader
+  const c = C.parsePayslipItems(require('./fixtures/columns-layout.json').items, false);
+  assert.deepStrictEqual([c.fields.gross, c.fields.tax, c.fields.ni, c.fields.net, c.fields.pension], [3000, 400, 150, 2450, 150]);
+});
