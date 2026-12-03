@@ -309,3 +309,19 @@ body.locked main::before { display: none; }
 .lerr { color: #f4a08f; font: 600 18px/1.2 var(--hand); min-height: 22px; margin: 12px 0 0; position: relative; z-index: 1; }
 .shake { animation: shake .35s ease; }
 @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+
+/* ---- savings */
+.acct .top { display: flex; gap: 12px; align-items: center; }
+.hbar { display: flex; height: 12px; border-radius: 99px; overflow: hidden; margin-top: 14px; border: 1px solid var(--rule); background: var(--paper-2); }
+.hbar i { display: block; height: 100%; }
+.hbar i + i { box-shadow: inset 1.5px 0 0 var(--sheet); }
+.hlegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13px; }
+.hlegend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.badge.est { background: color-mix(in srgb, var(--gold) 22%, transparent); color: var(--ink); border-color: color-mix(in srgb, var(--gold) 55%, transparent); }
+.pbars { display: flex; align-items: flex-end; gap: 10px; height: 150px; padding-top: 6px; overflow-x: auto; }
+.pbars .pb { flex: 1; min-width: 38px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.pbars .stack { width: 70%; max-width: 46px; display: flex; flex-direction: column; border-radius: 5px 5px 2px 2px; overflow: hidden; min-height: 2px; }
+.pbars .stack i { display: block; min-height: 0; }
+.pbars small { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+.mini-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--ruled); }
+.mini-row:first-child { border-top: 0; }

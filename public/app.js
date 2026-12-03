@@ -172,7 +172,7 @@ setInterval(pull, 20000);
 function go(v) { view = v; location.hash = v; render(); window.scrollTo(0, 0); }
 function render() {
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === view));
-  const fn = { overview: vOverview, month: vMonth, bills: vBills, debts: vDebts, pay: vPay, settings: vSettings }[view] || vOverview;
+  const fn = { overview: vOverview, month: vMonth, bills: vBills, debts: vDebts, savings: vSavings, pay: vPay, settings: vSettings }[view] || vOverview;
   try { main.innerHTML = fn(); }
   catch (e) { console.error(e); main.innerHTML = `<div class="card taped" style="margin-top:20px"><div class="empty">Something went wrong showing this page.</div><p class="sub" style="text-align:center">${esc(e.message)} — the other pages still work. Please report this so it can be fixed.</p></div>`; }
   if (view === 'month') $('.chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -217,6 +217,11 @@ function vOverview() {
         <div class="stat"><div class="label">Now</div><div class="value num">${money(Math.round(debtNow))}</div></div>
         <div class="stat"><div class="label">End of ${year}</div><div class="value num pos">${money(Math.round(debtEnd))}</div><div class="hint">${money(Math.round(debtNow - debtEnd))} cleared</div></div>
       </div>
+      ${accounts().length ? (() => { const S = Core.savingsSummary(D, { debtsNow: debtNow }); return `<h2>Savings</h2><div class="card grid g3" data-act="nav" data-v="savings" style="cursor:pointer">
+        <div class="stat"><div class="label">Saved</div><div class="value num">${money(Math.round(S.total))}</div><div class="hint">pensions ${money(Math.round(S.pensions))}</div></div>
+        <div class="stat"><div class="label">Net worth</div><div class="value num ${S.net_worth >= 0 ? 'pos' : 'neg'}">${money(Math.round(S.net_worth))}</div><div class="hint">after debts</div></div>
+        ${S.isa && (S.isas || S.isa.used) ? `<div class="stat"><div class="label">ISA left</div><div class="value num">${money(Math.round(S.isa.left))}</div><div class="hint">${S.isa.tax_year}</div></div>` : ''}
+      </div>`; })() : ''}
     </div>
   </div>`;
 }
@@ -344,6 +349,160 @@ function spark(pts) {
   const xy = pts.map((p, i) => [i / (pts.length - 1) * W, 4 + (H - 8) * (1 - p.bal / max)]);
   const line = xy.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="a" d="${line}L${W} ${H}L0 ${H}Z"/><path class="l" d="${line}" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+// ---- savings & pensions
+const HOLD_COLORS = ['#2f6f5e', '#c9893a', '#5b7cfa', '#b4534a', '#8b5cf6', '#14b8a6', '#ec4899', '#64748b'];
+const TYPE_COLOR = { sipp: '#5b7cfa', workplace: '#8b5cf6', stocks_isa: '#2f6f5e', cash_isa: '#14b8a6', lisa: '#c9893a', savings: '#0ea5e9', other: '#64748b' };
+const accounts = () => ((D.savings ||= { accounts: [] }).accounts ||= []);
+const debtsToday = () => sum(D.debts.map(d => debtStats(d).now));
+const pct = (n) => n == null ? '—' : `${Math.round(n * 10) / 10}%`;
+function holdingsBar(hs, total) {
+  if (!hs?.length) return '';
+  const cs = hs.map((h, i) => ({ ...h, c: HOLD_COLORS[i % HOLD_COLORS.length] }));
+  return `<div class="hbar">${cs.map(h => `<i style="width:${+h.pct || 0}%;background:${h.c}" title="${esc(h.ticker)} ${h.pct}%"></i>`).join('')}</div>
+    <div class="hlegend">${cs.map(h => `<span><i style="background:${h.c}"></i><b>${esc(h.ticker || h.name)}</b> ${h.pct}%<small class="sub"> · ${money(Math.round(total * h.pct / 100))}</small></span>`).join('')}</div>`;
+}
+function vSavings() {
+  const t = today(), L = accounts(), dNow = debtsToday();
+  const S = Core.savingsSummary(D, { t, debtsNow: dNow }), P = Core.pensionStats(D), isa = S.isa;
+  const ty = Core.taxYearOf(t), tyEnd = `${ty + 1}-04-05`, daysLeft = Math.round((parse(tyEnd) - parse(t)) / 864e5);
+  const cards = L.map(a => {
+    const v = Core.accountValue(D, a, t), info = S.accounts.find(x => x.id === a.id);
+    const p = { name: a.name, logo: a.logo, color: TYPE_COLOR[a.type] };
+    const pts = [...(a.balances || []).filter(b => b.date <= t).map(b => ({ bal: +b.value })), ...(v.estimated ? [{ bal: v.value }] : [])];
+    const g = Core.growthOf(a);
+    return `<div class="card acct">
+      <div class="top">${logo(p, 'lg')}<div style="flex:1;min-width:0"><b>${esc(a.name)}</b><div class="sub">${esc(Core.SAVINGS_TYPES[a.type] || a.type)}${a.provider ? ' · ' + esc(a.provider) : ''}</div></div>
+        <div style="text-align:right"><div class="value num" style="font:600 24px var(--serif)">${money(v.value, { pence: true })}</div>
+        <div class="sub">${v.estimated ? '<span class="badge est">estimate</span>' : v.last ? 'as of ' + dLabel(v.last.date) : ''}</div></div></div>
+      ${v.last ? `<div class="sub" style="margin-top:8px">${v.estimated ? `Last balance ${money(+v.last.value, { pence: true })} on ${dLabel(v.last.date)}${v.last.estimate ? ' (rough)' : ''}${v.added ? ` · +${money(v.added, { pence: true })} paid in${a.fromPayslips ? ' from payslips' : ''}` : ''}${Math.abs(v.growth) >= 0.5 ? ` · ${v.growth >= 0 ? '+' : '−'}${money(Math.abs(v.growth))} assumed growth at ${g}%` : ''}`
+        : v.change != null ? `<span class="${v.change >= 0 ? 'pos' : 'neg'}">${v.change >= 0 ? '+' : '−'}${money(Math.abs(v.change), { pence: true })}${v.change_pct != null ? ` (${v.change_pct >= 0 ? '+' : ''}${v.change_pct}%)` : ''}</span> since the balance before` : 'First balance recorded'}</div>` : `<div class="sub" style="margin-top:8px">No balance yet — add one.</div>`}
+      ${holdingsBar(info.holdings, v.value)}
+      ${spark(pts)}
+      <div class="row-btns" style="margin-top:12px"><button class="btn sm primary" data-act="sv-bal" data-id="${esc(a.id)}">Update balance</button><button class="btn sm" data-act="sv-add" data-id="${esc(a.id)}">${Core.isPension(a) && a.fromPayslips ? 'Add extra payment' : 'Add payment'}</button><button class="btn sm ghost" data-act="sv-edit" data-id="${esc(a.id)}">Edit</button></div>
+    </div>`;
+  }).join('');
+  const pensionPart = P ? (() => {
+    const cur = P.years.find(y => y.start === ty) || P.years[P.years.length - 1], T = P.totals, L2 = P.latest;
+    const rows = P.years.map(y => `<tr><td><b>${y.tax_year}</b></td><td>${y.payslips}</td><td>${money(y.employee)}</td><td>${y.employer_known ? money(y.employer) : '<span class="sub">—</span>'}</td><td><b>${money(y.total)}</b></td><td>${pct(y.employee_pct_of_basic)}</td><td>${pct(y.employer_pct_of_basic)}</td><td>${money(y.tax_saved)}</td><td>${P.sacrifice || y.ni_saved ? money(y.ni_saved) : '—'}</td></tr>`).join('');
+    const maxY = Math.max(...P.years.map(y => y.total)) || 1;
+    return `<h2>Workplace pension, from payslips</h2>
+    <div class="grid g4">
+      <div class="card stat hero"><div class="label">Paid in ${cur.tax_year}</div><div class="value num">${money(Math.round(cur.total))}</div><div class="hint">you ${money(Math.round(cur.employee))} · employer ${cur.employer_known ? money(Math.round(cur.employer)) : '—'}</div></div>
+      <div class="card stat"><div class="label">Each month now</div><div class="value num">${money(Math.round((L2.employee || 0) + (L2.employer || 0)))}</div><div class="hint">you ${money(L2.employee, { pence: true })}${L2.employee_pct != null ? ` (${pct(L2.employee_pct)})` : ''} · employer ${L2.employer != null ? money(L2.employer, { pence: true }) + (L2.employer_pct != null ? ` (${pct(L2.employer_pct)})` : '') : '—'}</div></div>
+      <div class="card stat"><div class="label">Since ${monthYear(P.from)}</div><div class="value num">${money(Math.round(T.total))}</div><div class="hint">you ${money(Math.round(T.employee))} · employer ${money(Math.round(T.employer))}</div></div>
+      <div class="card stat"><div class="label">Saved by ${P.sacrifice ? 'salary sacrifice' : 'tax relief'}</div><div class="value num pos">${money(Math.round(T.tax_saved + T.ni_saved))}</div><div class="hint">≈ tax ${money(Math.round(T.tax_saved))}${P.sacrifice ? ` · NI ${money(Math.round(T.ni_saved))}` : ''}</div></div>
+    </div>
+    <div class="card" style="margin-top:14px"><div class="head" style="margin-bottom:8px"><b class="note-hand" style="font-size:22px">Per tax year</b><div class="legend"><span><i style="background:var(--accent)"></i>You</span><span><i style="background:var(--gold)"></i>Employer</span></div></div>
+      <div class="pbars">${P.years.map(y => `<div class="pb"><div class="stack" style="height:${y.total / maxY * 100}%"><i style="flex:${y.employer};background:var(--gold)"></i><i style="flex:${y.employee};background:var(--accent)"></i></div><small>${y.tax_year}</small></div>`).join('')}</div></div>
+    <div class="card" style="overflow-x:auto;padding:10px 16px;margin-top:14px"><table class="ptable"><tr><th>Year</th><th>Slips</th><th>You</th><th>Employer</th><th>Total</th><th>You % basic</th><th>Employer % basic</th><th>≈ Tax saved</th><th>≈ NI saved</th></tr>${rows}</table></div>
+    ${P.missing_employer ? `<p class="sub">${P.missing_employer} payslip${P.missing_employer > 1 ? 's have' : ' has'} no employer figure — open ${P.missing_employer > 1 ? 'them' : 'it'} on the Pay page to add it.</p>` : ''}
+    <p class="sub">Tax and NI saved are estimates: 20%/40% income tax and your NI rate at the time${P.sacrifice ? ' (salary sacrifice saves NI as well)' : ''}.</p>`;
+  })() : '';
+  return `
+  <div class="head"><div><h1>Savings</h1><div class="sub">ISAs, pensions and savings. Values between balance updates are estimates: last balance + money paid in + assumed growth.</div></div><div class="row-btns"><button class="btn primary" data-act="sv-edit">＋ Add account</button></div></div>
+  <div class="grid g4">
+    <div class="card stat hero"><div class="label">Saved & invested</div><div class="value num">${money(Math.round(S.total))}</div><div class="hint">${L.length} account${L.length === 1 ? '' : 's'}${S.estimated ? ' · includes estimates' : ''}</div></div>
+    <div class="card stat"><div class="label">Pensions</div><div class="value num">${money(Math.round(S.pensions))}</div><div class="hint">${S.pension_paid_in_this_year ? money(Math.round(S.pension_paid_in_this_year)) + ' paid in this tax year' : 'locked away until 57'}</div></div>
+    <div class="card stat"><div class="label">ISAs</div><div class="value num">${money(Math.round(S.isas))}</div><div class="hint">${S.other ? money(Math.round(S.other)) + ' other savings' : 'tax-free'}</div></div>
+    <div class="card stat"><div class="label">Net worth</div><div class="value num ${S.net_worth >= 0 ? 'pos' : 'neg'}">${money(Math.round(S.net_worth))}</div><div class="hint">savings − ${money(Math.round(dNow))} debts</div></div>
+  </div>
+  ${L.some(Core.isIsa) || isa.used ? `<div class="card" style="margin-top:14px">
+    <div class="head" style="margin-bottom:8px;align-items:baseline"><b>ISA allowance ${isa.tax_year}</b><span class="sub">${money(isa.used)} of ${money(isa.allowance)} used · <b>${money(isa.left)}</b> left · ${daysLeft} days to 5 April</span></div>
+    <div class="bar"><i style="width:${Math.min(100, isa.used / isa.allowance * 100)}%;${isa.over ? 'background:var(--out)' : ''}"></i></div>
+    ${isa.accounts.filter(x => x.paid_in).length ? `<div class="sub" style="margin-top:8px">${isa.accounts.filter(x => x.paid_in).map(x => `${esc(x.name)} ${money(x.paid_in)}`).join(' · ')}</div>` : `<div class="sub" style="margin-top:8px">Record payments into your ISAs with “Add payment” to track the allowance.</div>`}
+    ${isa.over ? `<div class="neg" style="margin-top:6px"><b>Over the allowance by ${money(isa.used - isa.allowance)}</b></div>` : ''}
+  </div>` : ''}
+  <div class="grid g2" style="margin-top:16px">${cards || `<div class="card taped" style="grid-column:1/-1;text-align:center"><div class="empty">No accounts yet.<br>Add your ISAs, pensions and savings to see everything in one place.</div><button class="btn primary" data-act="sv-edit">＋ Add account</button></div>`}</div>
+  ${pensionPart}`;
+}
+function editAccount(id) {
+  const ex = id ? accounts().find(a => a.id === id) : null;
+  const a = ex ? JSON.parse(JSON.stringify(ex)) : { id: uid(), name: '', type: 'stocks_isa', provider: '', logo: '', balances: [], contributions: [], holdings: [] };
+  let hold = (a.holdings || []).map(h => ({ ...h }));
+  const holdRows = () => (hold.length ? hold.map((h, i) => `<div class="frow" style="grid-template-columns:1fr 2fr .8fr auto;gap:6px;margin-bottom:6px" data-hi="${i}"><input data-hf="ticker" value="${esc(h.ticker || '')}" placeholder="VWRP"><input data-hf="name" value="${esc(h.name || '')}" placeholder="Fund name (optional)"><input data-hf="pct" type="number" step="0.1" value="${esc(h.pct ?? '')}" placeholder="%"><button type="button" class="btn sm ghost danger" data-hdel="${i}">✕</button></div>`).join('') : '<p class="sub" style="margin:0 0 8px">No funds listed.</p>')
+    + (hold.length ? `<div class="sub" id="hsum">Adds up to ${Math.round(sum(hold.map(h => +h.pct || 0)) * 10) / 10}%</div>` : '');
+  openSheet(`<h3>${ex ? 'Edit account' : 'New account'}</h3>
+    <div class="frow">${F('Name', `<input name="name" value="${esc(a.name)}" placeholder="e.g. Trading 212 SIPP">`)}${F('Type', `<select name="type">${Object.entries(Core.SAVINGS_TYPES).map(([k, l]) => `<option value="${k}" ${k === a.type ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}</div>
+    <div class="frow">${F('Provider', `<input name="provider" value="${esc(a.provider || '')}" placeholder="e.g. Trading 212">`)}${F('Logo', `<input name="logo" value="${esc(a.logo || '')}" placeholder="e.g. trading212.com">`)}</div>
+    ${ex ? '' : `<div class="frow">${F('Balance now (£)', `<input name="bal" type="number" step="0.01" inputmode="decimal">`)}${F('On', `<input name="balDate" type="date" value="${today()}">`)}</div>`}
+    <div class="frow">${F('Assumed growth % a year', `<input name="growth" type="number" step="0.1" value="${esc(a.growth ?? '')}" placeholder="${a.type === 'workplace' ? '5' : '0'}">`, 'Used to estimate between balance updates. Interest rate for cash.')}<div></div></div>
+    <div id="wp-opts">
+      <label class="toggle"><input type="checkbox" name="fromPayslips" ${a.fromPayslips ? 'checked' : ''}> Add pension contributions from my payslips (you + employer)</label>
+      <label class="toggle"><input type="checkbox" name="incl" ${a.employerIncludesSacrifice ? 'checked' : ''}> The payslip’s employer figure already includes my sacrificed amount</label>
+    </div>
+    <div id="sipp-opts"><label class="toggle"><input type="checkbox" name="relief" ${a.relief !== false ? 'checked' : ''}> Add 25% tax relief to payments I make (relief at source)</label></div>
+    <div class="field"><label>Funds</label><div id="hold-rows">${holdRows()}</div><button type="button" class="btn sm" data-hadd>＋ Add fund</button></div>
+    <div class="sheet-actions">${ex ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    const readHold = () => $$('#hold-rows [data-hi]', el).forEach(row => { const h = hold[+row.dataset.hi], g = (f) => row.querySelector(`[data-hf="${f}"]`).value; h.ticker = g('ticker').trim().toUpperCase(); h.name = g('name').trim(); h.pct = +g('pct') || 0; });
+    const showOpts = () => { const ty = val('type'); $('#wp-opts', el).hidden = ty !== 'workplace'; $('#sipp-opts', el).hidden = ty !== 'sipp' && ty !== 'lisa'; };
+    el.onchange = (e) => { if (e.target.name === 'type') showOpts(); };
+    el.oninput = (e) => { if (e.target.dataset.hf === 'pct') { readHold(); const s = $('#hsum', el); if (s) s.textContent = `Adds up to ${Math.round(sum(hold.map(h => +h.pct || 0)) * 10) / 10}%`; } };
+    showOpts();
+    el.onclick = (e) => {
+      if (e.target.closest('[data-hadd]')) { readHold(); hold.push({ ticker: '', name: '', pct: hold.length ? 0 : 100 }); $('#hold-rows', el).innerHTML = holdRows(); return; }
+      const hd = e.target.closest('[data-hdel]'); if (hd) { readHold(); hold.splice(+hd.dataset.hdel, 1); $('#hold-rows', el).innerHTML = holdRows(); return; }
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      if (s === 'del') { if (confirm(`Delete ${a.name} and its history?`)) { D.savings.accounts = accounts().filter(x => x.id !== id); closeSheet(); commit(); } return; }
+      readHold();
+      Object.assign(a, { name: val('name').trim() || Core.SAVINGS_TYPES[val('type')], type: val('type'), provider: val('provider').trim(), logo: cleanLogo(val('logo')),
+        growth: val('growth') === '' ? null : +val('growth'), holdings: hold.filter(h => h.ticker || h.name) });
+      const chk = (n) => el.querySelector(`[name=${n}]`).checked;
+      if (a.type === 'workplace') { a.fromPayslips = chk('fromPayslips'); a.employerIncludesSacrifice = chk('incl'); } else { delete a.fromPayslips; delete a.employerIncludesSacrifice; }
+      if (a.type === 'sipp' || a.type === 'lisa') a.relief = chk('relief'); else delete a.relief;
+      if (a.growth == null) delete a.growth;
+      if (!ex && val('bal') !== '') a.balances = [{ date: val('balDate') || today(), value: Math.round(+val('bal') * 100) / 100 }];
+      if (ex) Object.assign(ex, a); else accounts().push(a);
+      closeSheet(); commit();
+    };
+  });
+}
+function editBalance(id) {
+  const a = accounts().find(x => x.id === id); if (!a) return;
+  const v = Core.accountValue(D, a, today());
+  const hist = () => [...(a.balances || [])].reverse().slice(0, 12).map(b => `<div class="mini-row"><span>${dLabel(b.date)}${b.estimate ? ' <span class="badge est">rough</span>' : ''}${b.note ? ` <small class="sub">${esc(b.note)}</small>` : ''}</span><b class="num">${money(+b.value, { pence: true })}</b><button type="button" class="btn sm ghost danger" data-bdel="${esc(b.date)}">✕</button></div>`).join('') || '<p class="sub">None yet.</p>';
+  openSheet(`<h3>${esc(a.name)} balance</h3>
+    ${v.estimated ? `<p class="sub" style="margin-top:-8px">Estimated now: <b>${money(v.value, { pence: true })}</b>. Enter the real figure from the app or statement.</p>` : ''}
+    <div class="frow">${F('Value (£)', `<input name="value" type="number" step="0.01" inputmode="decimal" placeholder="${v.value}">`)}${F('On', `<input name="date" type="date" value="${today()}">`)}</div>
+    <div class="frow">${F('Note', `<input name="note" placeholder="optional">`)}<div></div></div>
+    <label class="toggle"><input type="checkbox" name="estimate"> This is a rough figure</label>
+    <div class="field"><label>History</label><div id="bal-hist">${hist()}</div></div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Close</button><button class="btn primary" data-s="save">Save balance</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const bd = e.target.closest('[data-bdel]'); if (bd) { if (confirm('Remove this balance?')) { a.balances = a.balances.filter(b => b.date !== bd.dataset.bdel); commit(); $('#bal-hist', el).innerHTML = hist(); } return; }
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      if (val('value') === '') return toast('Enter the value');
+      const date = val('date') || today();
+      a.balances = (a.balances || []).filter(b => b.date !== date);
+      a.balances.push({ date, value: Math.round(+val('value') * 100) / 100, ...(el.querySelector('[name=estimate]').checked ? { estimate: true } : {}), ...(val('note').trim() ? { note: val('note').trim() } : {}) });
+      a.balances.sort((x, y) => x.date.localeCompare(y.date));
+      closeSheet(); commit(); toast(`${a.name}: ${money(+val('value'), { pence: true })}`);
+    };
+  });
+}
+function editContribution(id) {
+  const a = accounts().find(x => x.id === id); if (!a) return;
+  const isa = Core.isIsa(a), relief = Core.reliefAtSource(a);
+  const hist = () => [...(a.contributions || [])].reverse().slice(0, 15).map(c => `<div class="mini-row"><span>${dLabel(c.date)} <small class="sub">${esc(c.kind || 'personal')}${c.note ? ' · ' + esc(c.note) : ''}</small></span><b class="num">${money(+c.amount, { pence: true })}</b><button type="button" class="btn sm ghost danger" data-cdel="${esc(c.id || '')}" data-cd="${esc(c.date)}" data-ca="${c.amount}">✕</button></div>`).join('') || '<p class="sub">None yet.</p>';
+  openSheet(`<h3>Pay into ${esc(a.name)}</h3>
+    <p class="sub" style="margin-top:-8px">${isa ? `Counts toward your ${money(Core.ISA_ALLOWANCE)} ISA allowance.` : relief ? '25% tax relief is added on top automatically.' : a.fromPayslips ? 'Payslip contributions are added automatically — use this for anything extra.' : 'Added to the estimate until you next update the balance.'} Use a minus amount for a withdrawal.</p>
+    <div class="frow">${F('Amount (£)', `<input name="amount" type="number" step="0.01" inputmode="decimal">`)}${F('Date', `<input name="date" type="date" value="${today()}">`)}</div>
+    <div class="frow">${F('Kind', `<select name="kind"><option value="personal">My money</option><option value="employer">Employer</option><option value="relief">Tax relief / bonus</option></select>`)}${F('Note', `<input name="note" placeholder="optional">`)}</div>
+    <div class="field"><label>Recent payments</label><div id="c-hist">${hist()}</div></div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Close</button><button class="btn primary" data-s="save">Add</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const cd = e.target.closest('[data-cd]'); if (cd) { const i = a.contributions.findIndex(c => (cd.dataset.cdel && c.id === cd.dataset.cdel) || (c.date === cd.dataset.cd && String(c.amount) === cd.dataset.ca)); if (i >= 0 && confirm('Remove this payment?')) { a.contributions.splice(i, 1); commit(); $('#c-hist', el).innerHTML = hist(); } return; }
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      if (!+val('amount')) return toast('Enter the amount');
+      (a.contributions ||= []).push({ id: uid(), date: val('date') || today(), amount: Math.round(+val('amount') * 100) / 100, kind: val('kind'), ...(val('note').trim() ? { note: val('note').trim() } : {}) });
+      a.contributions.sort((x, y) => x.date.localeCompare(y.date));
+      closeSheet(); commit(); toast('Payment added');
+    };
+  });
 }
 
 // ---- pay: history, payslips, calculator
@@ -724,12 +883,13 @@ function editSlip(id, prefill, file) {
     <label class="toggle"><input type="checkbox" name="pensionSacrifice" ${s.pensionSacrifice ? 'checked' : ''}> Pension is salary sacrifice (already taken off gross)</label>
     <div class="frow">${n('studentLoan', 'Student loan')}${n('other', 'Other deductions')}</div>
     <div class="frow">${F('Basic salary <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="basic" type="number" step="0.01" inputmode="decimal" value="${esc(s.basic ?? '')}" placeholder="for pay-rise tracking">`)}${F('Overtime <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="overtime" type="number" step="0.01" inputmode="decimal" value="${esc(s.overtime ?? '')}">`)}</div>
+    <div class="frow">${F('Employer pension <span style="text-transform:none;font-weight:500">(optional)</span>', `<input name="employerPension" type="number" step="0.01" inputmode="decimal" value="${esc(s.employerPension ?? '')}" placeholder="paid on top, not deducted">`)}<div></div></div>
     <div class="frow">${n('net', 'Net pay')}${F('Note', `<input name="note" value="${esc(s.note || '')}" placeholder="e.g. overtime, bonus">`)}</div>
     <div class="card" id="recon" style="padding:12px 14px;margin-bottom:12px"></div>
     <label class="toggle"><input type="checkbox" name="link" ${linked ? 'checked' : ''}> Use net pay as that month’s <b>verified</b> salary</label>
     <div class="sheet-actions">${ex ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">${ex ? 'Save' : 'Confirm & save'}</button></div>`,
   (el) => {
-    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])), basic: val('basic') === '' ? null : +val('basic'), overtime: val('overtime') === '' ? null : +val('overtime') });
+    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])), basic: val('basic') === '' ? null : +val('basic'), overtime: val('overtime') === '' ? null : +val('overtime'), employerPension: val('employerPension') === '' ? null : +val('employerPension') });
     const recon = () => {
       const r = read(), exp = r.gross - r.tax - r.ni - (r.pensionSacrifice ? 0 : r.pension) - r.studentLoan - r.other, d = r.net - exp;
       const k = r.payDate ? Core.keyForDate(D, r.payDate) : null;
@@ -899,6 +1059,9 @@ document.addEventListener('click', async (e) => {
     case 'edit-payee': editPayee(el.dataset.code); break;
     case 'edit-debt': editDebt(el.dataset.id); break;
     case 'add-debt': editDebt(); break;
+    case 'sv-edit': editAccount(el.dataset.id); break;
+    case 'sv-bal': editBalance(el.dataset.id); break;
+    case 'sv-add': editContribution(el.dataset.id); break;
     case 'slip-year': slipYear = +el.dataset.y; render(); break;
     case 'pay-tab': payTab = el.dataset.t; render(); break;
     case 'add-slip': editSlip(); break;
@@ -970,7 +1133,7 @@ async function boot() {
   if (pushSupported() && Notification.permission === 'granted') navigator.serviceWorker.register('/sw.js').catch(() => {});
   const ck = currentKey(); selKey = ck; year = +ck.slice(0, 4);
   if (yearKeys(year).length < 2 && yearKeys(year + 1).length) year++;
-  const h = location.hash.slice(1); if (['overview', 'month', 'bills', 'debts', 'pay', 'settings'].includes(h)) view = h;
+  const h = location.hash.slice(1); if (['overview', 'month', 'bills', 'debts', 'savings', 'pay', 'settings'].includes(h)) view = h;
   render();
 }
 window.addEventListener('beforeunload', (e) => { if (dirty) { save(); e.preventDefault(); } });

@@ -56,6 +56,20 @@ Each debt starts from a balance **on a date** (from a statement or your banking 
 
 Add **rate changes** for new deals: either a fixed rate, or a **tracker** (Bank of England base rate + margin). The server fetches the base rate from the Bank of England every 6 hours, falling back to a built-in list of recent changes if it can't. Tracker changes can be applied from the 1st of the following month, as Nationwide does. Set a term end date to see the payment that would finish the debt on time.
 
+## Savings & pensions
+
+The **Savings** page keeps ISAs, SIPPs, workplace pensions and savings accounts in one place.
+
+- **Balances:** record a value whenever you check the provider's app. Between updates the value is an estimate: the last balance, plus money paid in since, grown at the account's assumed rate (default 5% a year for workplace pensions, 0% for everything else).
+- **Workplace pension:** tick *Add pension contributions from my payslips* and your contribution plus the employer's (read from each payslip) is added automatically. If your payslip's employer figure already includes the salary-sacrificed amount, tick the second box so it is counted only once.
+- **SIPP / Lifetime ISA:** payments you make get 25% relief or bonus added on top.
+- **ISA allowance:** your own payments into ISAs in the tax year are tracked against the £20,000 allowance.
+- **Holdings:** list the funds and their % to see the split in pounds.
+- **Pension stats:** you vs employer per tax year, % of basic salary, and an estimate of the income tax and NI saved.
+- **Net worth:** savings minus today's debts, shown here and on the Overview page.
+
+On first start after updating, the server reads the employer pension line from payslip PDFs it already has stored.
+
 ## Payslips: estimated vs verified
 
 Salary payments start out **Estimated** (amber badge). On the **Pay** tab, use **Upload payslip** to add a PDF. It's read in your browser, the figures are filled in for you to check (with a live "adds up" check), and saving it:

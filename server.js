@@ -176,6 +176,35 @@ refreshHolidays(); setInterval(refreshHolidays, 24 * 3600e3).unref();
 const baseSeries = (D) => CORE.mergeBaseRates(CORE.BASE_RATE_FALLBACK, baseCache.series, D && D.baseRates);
 const baseInfo = (D) => { const series = baseSeries(D); return { series, current: series[series.length - 1], fetchedAt: baseCache.fetchedAt, live: !!baseCache.ok, error: baseCache.ok ? undefined : baseCache.error, manual: (D && D.baseRates) || [] }; };
 
+
+// ---- one-off: read the employer pension line from payslip PDFs stored before that field existed
+async function slipItems(bytes) {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, verbosity: 0, useSystemFonts: false }).promise;
+  const items = [];
+  for (let p = 1; p <= Math.min(doc.numPages, 3); p++) {
+    for (const it of (await (await doc.getPage(p)).getTextContent()).items) if (it.str && it.str.trim()) items.push({ page: p, x: it.transform[4], y: it.transform[5], w: it.width, s: it.str.trim() });
+  }
+  await doc.destroy();
+  return items;
+}
+async function backfillEmployerPension() {
+  try {
+    const D = (await readStore()).data;
+    const todo = (D.payslips || []).filter(s => s.file && s.employerPension === undefined);
+    if (!todo.length) return;
+    const found = {};
+    for (const s of todo) {
+      let v = null;
+      try { const r = CORE.parsePayslipItems(await slipItems(await fsp.readFile(path.join(SLIP_DIR, s.id + '.pdf'))), !!s.pensionSacrifice); v = r.fields.employerPension ?? null; } catch {}
+      found[s.id] = v;
+    }
+    await mutate((D) => { for (const s of D.payslips || []) if (s.id in found && s.employerPension === undefined) s.employerPension = found[s.id]; });
+    console.log(`Employer pension read from ${Object.values(found).filter(v => v != null).length} of ${todo.length} stored payslips`);
+  } catch (e) { console.error('Employer pension backfill failed:', e.message); }
+}
+setTimeout(backfillEmployerPension, 3000).unref();
+
 const mcp = createMcp({ read: readStore, mutate, baseInfo });
 const { createNotifier } = require('./lib/notify');
 const notifier = createNotifier({ dataDir: DATA_DIR, readStore, mutate, secret: SECRET, contact: process.env.PUSH_CONTACT });
