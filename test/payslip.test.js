@@ -100,3 +100,11 @@ test('older payroll layouts (positions on the page decide which number belongs t
   const c = C.parsePayslipItems(require('./fixtures/columns-layout.json').items, false);
   assert.deepStrictEqual([c.fields.gross, c.fields.tax, c.fields.ni, c.fields.net, c.fields.pension], [3000, 400, 150, 2450, 150]);
 });
+
+test('an unlisted deduction is found through the printed total deductions', () => {
+  const r = C.parsePayslipItems(require('./fixtures/older-split-layout-extra-deduction.json').items, false);
+  assert.ok(r.addsUp);
+  assert.deepStrictEqual([r.fields.gross, r.fields.tax, r.fields.ni, r.fields.other, r.fields.net, r.fields.pension, r.fields.pensionSacrifice, r.fields.basic, r.fields.overtime],
+    [3900, 600, 300, 20, 2980, 150, true, 3000, 1000]);
+  assert.strictEqual(C.normaliseSlip(r.fields).difference, 0);
+});
