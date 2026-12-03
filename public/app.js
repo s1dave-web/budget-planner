@@ -211,7 +211,7 @@ function vOverview() {
   <div class="head"><div><h1>${year} overview</h1><div class="sub">${ks.length} pay periods planned</div></div>${yearSeg()}</div>
   <div class="grid g3">
     <div class="card stat hero"><div class="label">Left over this year</div><div class="value ${left >= 0 ? 'pos' : 'neg'} num">${money(left)}</div><div class="hint">${money(ks.length ? left / ks.length : 0)} a month on average</div></div>
-    <div class="card stat"><div class="label">Money in</div><div class="value num">${money(inc)}</div><div class="hint">Salary & other income</div></div>
+    <div class="card stat"><div class="label">Money in</div><div class="value num">${money(inc)}</div><div class="hint">${(() => { const sal = ks.flatMap(k => D.periods[k].items.filter(i => i.payee === 'SALARY' && i.kind === 'in')); return `${sal.filter(i => i.verified).length} of ${sal.length} salaries verified`; })()}</div></div>
     <div class="card stat"><div class="label">Money out</div><div class="value num">${money(out)}</div><div class="hint">${money(paid)} paid so far · ${out ? Math.round(paid / out * 100) : 0}%</div></div>
   </div>
   <div class="card" style="margin-top:14px">
@@ -248,8 +248,9 @@ function barChart(T) {
 function itemRow(i, k) {
   const p = payee(i.payee);
   const desc = [fmtDate(i.date), p.category, i.note].filter(Boolean).map(esc).join(' · ');
+  const badge = i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
   return `<div class="item ${i.paid ? 'paid' : ''}" data-act="edit-item" data-k="${k}" data-id="${i.id}">
-    ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))}</div><div class="desc">${desc}</div></div>
+    ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))} ${badge}</div><div class="desc">${desc}</div></div>
     <div class="amt num ${i.kind === 'in' ? 'pos' : ''}">${i.kind === 'in' ? '+' : ''}${money(i.amount)}</div>
     <button class="check ${i.paid ? 'on' : ''}" data-act="toggle-paid" data-k="${k}" data-id="${i.id}" aria-label="${i.kind === 'in' ? 'Received' : 'Paid'}"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
   </div>`;
@@ -268,7 +269,7 @@ function vMonth() {
     <div class="row-btns"><button class="btn sm" data-act="fill">↻ Add missing bills</button><button class="btn sm" data-act="all-paid">✓ Mark all paid</button><button class="btn sm ghost danger" data-act="del-period">Delete</button></div></div>
   <div class="chips">${chips}<button class="chip" data-act="new-period"><b>＋</b><small>Next month</small></button></div>
   <div class="grid g3">
-    <div class="card stat"><div class="label">In</div><div class="value num pos">${money(T.inc)}</div></div>
+    <div class="card stat"><div class="label">In</div><div class="value num pos">${money(T.inc)}</div><div class="hint">${(() => { const sal = p.items.filter(i => i.payee === 'SALARY' && i.kind === 'in'); return !sal.length ? '' : sal.every(i => i.verified) ? '✓ Salary verified' : 'Salary estimated'; })()}</div></div>
     <div class="card stat"><div class="label">Out</div><div class="value num">${money(T.out)}</div><div class="bar" style="margin-top:10px"><i style="width:${T.out ? T.paidOut / T.out * 100 : 0}%"></i></div><div class="hint">${money(T.paidOut)} paid · ${money(T.toPay)} to go</div></div>
     <div class="card stat hero"><div class="label">Left over</div><div class="value num ${T.left >= 0 ? 'pos' : 'neg'}">${money(T.left)}</div></div>
   </div>
@@ -367,7 +368,31 @@ function vPay() {
       </div></details>
     </div>
     <div class="card" id="payout"></div>
-  </div>`;
+  </div>
+  ${vPayslips()}`;
+}
+let slipYear = null;
+function vPayslips() {
+  const slips = D.payslips || [];
+  const yrs = [...new Set([...slips.map(s => Core.taxYearOf(s.payDate)), Core.taxYearOf(today())])].sort();
+  if (!yrs.includes(slipYear)) slipYear = slips.length ? Core.taxYearOf([...slips].sort((a, b) => b.payDate.localeCompare(a.payDate))[0].payDate) : Core.taxYearOf(today());
+  const Y = Core.payslipYear(D, slipYear), T = Y.totals, V = Y.vs_estimate;
+  const cmp = (v, good) => v == null ? '' : `<div class="hint ${Math.abs(v) < 1 ? '' : (v > 0) === good ? 'pos' : 'neg'}">${Math.abs(v) < 1 ? 'Matches the estimate' : `${money(Math.abs(v), { pence: true })} ${v > 0 ? 'more' : 'less'} than estimated`}</div>`;
+  const rows = Y.slips.map(sl => `<tr class="slip-row" data-act="edit-slip" data-id="${sl.id}">
+      <td>${fmtDate(sl.payDate, false)} ${sl.payDate.slice(0, 4)}${sl.file ? ' <span class="badge">PDF</span>' : ''}${Math.abs(sl.difference || 0) > 0.009 ? ' <span class="badge warn" title="Figures don’t add up">!</span>' : ''}</td>
+      <td>${money(sl.gross, { pence: true })}</td><td>${money(sl.tax, { pence: true })}</td><td>${money(sl.ni, { pence: true })}</td><td>${money(sl.pension, { pence: true })}</td><td class="pos"><b>${money(sl.net, { pence: true })}</b></td></tr>`).join('');
+  return `
+  <div class="head" style="margin-top:30px"><div><h1 style="font-size:22px">Payslips</h1><div class="sub">Upload a payslip PDF and it replaces that month’s estimated salary with the real figure.</div></div>
+    <div class="row-btns"><div class="seg">${yrs.map(y => `<button data-act="slip-year" data-y="${y}" class="${y === slipYear ? 'on' : ''}">${Core.taxYearLabel(y)}</button>`).join('')}</div>
+    <label class="btn primary">⇪ Upload payslip<input type="file" id="slip-file" accept="application/pdf,.pdf" hidden></label><button class="btn" data-act="add-slip">Enter manually</button></div></div>
+  <div class="grid g3">
+    <div class="card stat"><div class="label">Gross ${Core.taxYearLabel(slipYear)}</div><div class="value num">${money(T.gross)}</div><div class="hint">${Y.slips.length} payslip${Y.slips.length === 1 ? '' : 's'}</div></div>
+    <div class="card stat"><div class="label">Tax + NI paid</div><div class="value num">${money(T.tax + T.ni)}</div>${V ? cmp(V.tax_paid_vs_estimate + V.ni_paid_vs_estimate, false) : ''}</div>
+    <div class="card stat hero"><div class="label">Take-home received</div><div class="value num pos">${money(T.net)}</div>${V ? cmp(V.net_vs_estimate, true) : ''}</div>
+  </div>
+  <div class="card" style="margin-top:14px;overflow-x:auto">${Y.slips.length ? `<table class="ptable"><tr><th>Paid</th><th>Gross</th><th>Tax</th><th>NI</th><th>Pension</th><th>Net</th></tr>${rows}
+    <tr class="total"><td>Total</td><td>${money(T.gross, { pence: true })}</td><td>${money(T.tax, { pence: true })}</td><td>${money(T.ni, { pence: true })}</td><td>${money(T.pension, { pence: true })}</td><td class="pos">${money(T.net, { pence: true })}</td></tr></table>`
+    : '<div class="empty">No payslips for this tax year yet.</div>'}</div>`;
 }
 function payLive() {
   const out = $('#payout'); if (!out) return;
@@ -468,6 +493,7 @@ function editItem(k, id) {
       const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
       if (a === 'cancel') return closeSheet();
       if (a === 'del') { if (confirm('Delete this payment?')) { p.items = p.items.filter(i => i.id !== id); closeSheet(); commit(); } return; }
+      if (it.verified && Math.abs((+val('amount') || 0) - it.amount) > 0.004) it.verified = false;
       it.payee = resolvePayee('payee', val('kind')); it.amount = +val('amount') || 0; it.date = val('date') || it.date; it.kind = val('kind'); it.note = val('note').trim();
       it.paid = sheet.querySelector('[name=paid]').checked;
       if (!id) p.items.push(it);
@@ -549,6 +575,135 @@ function editPayday() {
   });
 }
 
+// ---------------------------------------------------------------- payslips
+let pdfjs = null;
+async function pdfLines(bytes) {
+  if (!pdfjs) { pdfjs = await import('/vendor/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs'; }
+  const doc = await pdfjs.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise;
+  const lines = [];
+  for (let n = 1; n <= Math.min(doc.numPages, 3); n++) {
+    const tc = await (await doc.getPage(n)).getTextContent(), rows = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const x = it.transform[4], y = it.transform[5];
+      let r = rows.find(r => Math.abs(r.y - y) < 3); if (!r) rows.push(r = { y, parts: [] });
+      r.parts.push({ x, s: it.str.trim() });
+    }
+    rows.sort((a, b) => b.y - a.y).forEach(r => lines.push(r.parts.sort((a, b) => a.x - b.x).map(p => p.s).join('  ')));
+  }
+  return lines;
+}
+const AMT = /\(?-?£?\s?\d{1,3}(?:,\d{3})*\.\d{2}\)?-?|\(?-?£?\s?\d+\.\d{2}\)?-?/g;
+const amountsIn = (t) => (t.match(AMT) || []).map(x => parseFloat(x.replace(/[^\d.]/g, '')));
+function parsePayslip(lines) {
+  const YTD = /year\s*to\s*date|\bytd\b|to\s+date|cumulative|\btd\b/i;
+  const pick = (re, skip) => {
+    for (const l of lines) {
+      const m = l.match(re); if (!m || (skip && skip.test(l))) continue;
+      const around = l.slice(Math.max(0, m.index - 12), m.index + m[0].length + 14);
+      if (YTD.test(around)) continue;
+      const a = amountsIn(l.slice(m.index + m[0].length)); if (a.length) return a[0];
+    }
+    return null;
+  };
+  const f = {
+    gross: pick(/total\s+gross(\s+pay)?|gross\s+(pay|earnings|salary)|total\s+(payments|earnings)|\bgross\b/i, /taxable|for\s+tax|\bni\b/i),
+    tax: pick(/paye(\s+income)?\s+tax|income\s+tax|\bpaye\b|\btax\b/i, /tax\s*(code|period|year|week|month|ref|office|district|basis)|taxable|before\s+tax/i),
+    ni: pick(/national\s+insurance(\s+contributions?)?|\bee\s*ni\b|\bnic\b|\bn\.?i\.?\b/i, /\bni\s*(no|number|cat|category|letter|table)|employer|\ber\s*ni|ni\s*able|nicable|earnings\s+for/i),
+    pension: pick(/(employee\s+|ee\s+)?pension(\s+(contribution|deduction|ee))?|\bavc\b|sal(ary)?\s*sac(rifice)?/i, /employer|\ber\s|\ber\b|er's|company\s+pension|scheme\s*(name|ref)|pensionable/i),
+    studentLoan: pick(/student\s+loan|post\s*grad(uate)?\s+loan|\bpgl\b/i, /plan\s*(type|\d)\s*$/i),
+    net: pick(/net\s+pay(ment)?|take\s*-?\s*home|amount\s+(paid|payable)|net\s+amount|net\s+salary|\bnet\b/i, /\bnet\s+of\b/i),
+  };
+  const all = lines.join('\n');
+  const tc = all.match(/tax\s*code[:\s]*([A-Z]{0,2}\d{1,5}[A-Z]{1,2}|[SC]?BR|[SC]?D[0-2]|NT|0T|K\d{1,5})\b/i) || all.match(/\b(\d{3,5}[LMNT]|[SC]\d{3,5}L)\b/);
+  const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  const toIso = (s) => {
+    let m = s.match(/([0-3]?\d)[\/.\-]([01]?\d)[\/.\-](\d{4}|\d{2})/);
+    if (m) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; return `${y}-${pad(+m[2])}-${pad(+m[1])}`; }
+    m = s.match(/([0-3]?\d)(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\s+(\d{4})/);
+    if (m && MON[m[2].slice(0, 3).toLowerCase()]) return `${m[3]}-${pad(MON[m[2].slice(0, 3).toLowerCase()])}-${pad(+m[1])}`;
+    return null;
+  };
+  const dl = all.match(/(pay|payment|process(ing)?|paid)\s*(date|on)[:\s]*([^\n]{0,24})/i);
+  const anyDate = all.match(/[0-3]?\d[\/.\-][01]?\d[\/.\-](?:\d{4}|\d{2})|[0-3]?\d(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{4}/i);
+  const payDate = (dl && toIso(dl[4])) || (anyDate && toIso(anyDate[0])) || null;
+  const found = Object.values(f).filter(v => v != null).length + (payDate ? 1 : 0) + (tc ? 1 : 0);
+  const out = { payDate, taxCode: tc ? tc[1].toUpperCase() : '', ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v ?? 0])), other: 0 };
+  // does it add up with the pension taken off gross, or was it salary-sacrificed before gross?
+  const rest = out.gross - out.tax - out.ni - out.studentLoan - out.net;
+  out.pensionSacrifice = out.pension > 0 && Math.abs(rest) < 0.02 ? true : (out.pension > 0 && Math.abs(rest - out.pension) < 0.02 ? false : D.pay.pensionType === 'sacrifice');
+  const left = Math.round((rest - (out.pensionSacrifice ? 0 : out.pension)) * 100) / 100;
+  if (left > 0.009 && f.net != null && f.gross != null) out.other = left; // unlabelled deductions
+  return { fields: out, found };
+}
+function editSlip(id, prefill, file) {
+  const ex = id ? D.payslips.find(x => x.id === id) : null;
+  const s = ex || { id: uid().replace(/[^a-z0-9]/g, '').padEnd(10, '0'), payDate: today(), taxCode: '', gross: 0, tax: 0, ni: 0, pension: 0, pensionSacrifice: D.pay.pensionType === 'sacrifice', studentLoan: 0, other: 0, net: 0, note: '', ...(prefill?.fields || {}) };
+  const n = (k, l) => F(l, `<input name="${k}" type="number" step="0.01" inputmode="decimal" value="${esc(s[k])}">`);
+  const linked = ex ? keys().some(k => D.periods[k].items.some(i => i.payslip === ex.id)) : true;
+  openSheet(`<h3>${ex ? 'Payslip' : 'Check payslip'}</h3>
+    ${prefill ? `<p class="sub" style="margin-top:-8px">Read ${prefill.found} of 8 details from <b>${esc(file.name)}</b>. Check them against the PDF before saving.</p>` : ''}
+    ${ex?.file ? `<p style="margin-top:-6px"><a href="/api/payslips/${ex.id}.pdf" target="_blank" rel="noopener">Open the PDF ↗</a></p>` : ''}
+    <div class="frow">${F('Pay date', `<input name="payDate" type="date" value="${esc(s.payDate || '')}">`)}${F('Tax code', `<input name="taxCode" value="${esc(s.taxCode || '')}" placeholder="1257L">`)}</div>
+    <div class="frow">${n('gross', 'Gross pay')}${n('tax', 'Income tax')}</div>
+    <div class="frow">${n('ni', 'National Insurance')}${n('pension', 'Pension (you)')}</div>
+    <label class="toggle"><input type="checkbox" name="pensionSacrifice" ${s.pensionSacrifice ? 'checked' : ''}> Pension is salary sacrifice (already taken off gross)</label>
+    <div class="frow">${n('studentLoan', 'Student loan')}${n('other', 'Other deductions')}</div>
+    <div class="frow">${n('net', 'Net pay')}${F('Note', `<input name="note" value="${esc(s.note || '')}" placeholder="e.g. overtime, bonus">`)}</div>
+    <div class="card" id="recon" style="padding:12px 14px;margin-bottom:12px"></div>
+    <label class="toggle"><input type="checkbox" name="link" ${linked ? 'checked' : ''}> Use net pay as that month’s <b>verified</b> salary</label>
+    <div class="sheet-actions">${ex ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">${ex ? 'Save' : 'Confirm & save'}</button></div>`,
+  (el) => {
+    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])) });
+    const recon = () => {
+      const r = read(), exp = r.gross - r.tax - r.ni - (r.pensionSacrifice ? 0 : r.pension) - r.studentLoan - r.other, d = r.net - exp;
+      const k = r.payDate ? Core.keyForDate(D, r.payDate) : null;
+      $('#recon', el).innerHTML = (Math.abs(d) < 0.01 ? `<b class="pos">✓ Adds up</b> <span class="sub">— gross minus deductions equals net pay</span>` : `<b class="neg">Doesn’t add up by ${money(Math.abs(d), { pence: true })}</b><div class="sub">Gross − deductions = ${money(exp, { pence: true })}, but net pay is ${money(r.net, { pence: true })}. Check the figures or the salary-sacrifice tick.</div>`)
+        + (k ? `<div class="sub" style="margin-top:4px">Belongs to the <b>${keyLabel(k, true)}</b> pay period${D.periods[k] ? '' : ' (not in the planner yet)'}.</div>` : '');
+    };
+    el.addEventListener('input', recon); recon();
+    el.onclick = async (e) => {
+      const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+      if (a === 'cancel') return closeSheet();
+      if (a === 'del') {
+        if (!confirm('Delete this payslip? The month’s salary goes back to “estimated”.')) return;
+        Core.unlinkPayslip(D, ex.id); D.payslips = D.payslips.filter(x => x !== ex);
+        if (ex.file) api(`/api/payslips/${ex.id}`, { method: 'DELETE' }).catch(() => {});
+        closeSheet(); commit(); return;
+      }
+      const r = read();
+      if (!r.payDate) return toast('Add the pay date');
+      if (!r.net) return toast('Add the net pay');
+      const btn = e.target.closest('button'); btn.disabled = true; btn.textContent = 'Saving…';
+      if (file && !ex) {
+        try {
+          const up = await fetch(`/api/payslips/${r.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file });
+          if (!up.ok) throw new Error(up.status); r.file = true;
+        } catch { toast('Couldn’t upload the PDF — saved the figures only'); }
+      }
+      const slip = Core.normaliseSlip(r);
+      D.payslips = D.payslips || [];
+      if (ex) Object.assign(ex, slip); else D.payslips.push(slip);
+      const target = ex || slip;
+      let msg = 'Payslip saved';
+      if (el.querySelector('[name=link]').checked) {
+        const res = Core.applyPayslip(D, target);
+        msg = res.linked ? `${keyLabel(res.month, true)} salary verified: ${money(target.net, { pence: true })}${res.estimated_was != null && Math.abs(res.estimated_was - target.net) > 0.009 ? ` (was ${money(res.estimated_was)} estimated)` : ''}` : `Saved — ${keyLabel(res.month, true)} isn’t in the planner yet`;
+      } else Core.unlinkPayslip(D, target.id);
+      closeSheet(); commit(); toast(msg);
+    };
+  });
+}
+async function uploadSlip(file) {
+  if (!file) return;
+  if (file.size > 10e6) return toast('That PDF is over 10MB');
+  toast('Reading payslip…');
+  let parsed = { fields: {}, found: 0 };
+  try { parsed = parsePayslip(await pdfLines(new Uint8Array(await file.arrayBuffer()))); }
+  catch (e) { console.warn(e); toast('Couldn’t read text from that PDF — enter the figures by hand'); }
+  editSlip(null, parsed, file);
+}
+
 // ---------------------------------------------------------------- exports
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 function exportText() {
@@ -597,6 +752,9 @@ document.addEventListener('click', async (e) => {
     case 'edit-payee': editPayee(el.dataset.code); break;
     case 'edit-debt': editDebt(el.dataset.id); break;
     case 'add-debt': editDebt(); break;
+    case 'slip-year': slipYear = +el.dataset.y; render(); break;
+    case 'add-slip': editSlip(); break;
+    case 'edit-slip': editSlip(el.dataset.id); break;
     case 'use-pay': {
       const r = D.recurring.find(r => r.payee === 'SALARY'), amt = Math.round(calcPay(D.pay).take / 12 * 100) / 100;
       if (r) { r.amount = amt; commit(); toast('Recurring salary updated (existing months unchanged)'); } break;
@@ -616,6 +774,7 @@ main.addEventListener('input', (e) => {
   if (e.target.id === 'set-payday') { const v = Math.max(1, Math.min(31, +e.target.value || 23)); D.settings.payday = v; dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); }
 });
 main.addEventListener('change', async (e) => {
+  if (e.target.id === 'slip-file') { const f = e.target.files[0]; e.target.value = ''; return uploadSlip(f); }
   if (e.target.id !== 'import' || !e.target.files[0]) return;
   try {
     const j = JSON.parse(await e.target.files[0].text()), data = j.data && j.rev ? j.data : j;

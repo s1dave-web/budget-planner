@@ -23,8 +23,10 @@ const SEED = path.join(__dirname, 'seed', 'budget.json');
 const DATA_FILE = path.join(DATA_DIR, 'budget.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const LOGO_DIR = path.join(DATA_DIR, 'logos');
+const SLIP_DIR = path.join(DATA_DIR, 'payslips');
+const PDFJS = path.join(__dirname, 'node_modules', 'pdfjs-dist', 'build');
 
-for (const d of [DATA_DIR, BACKUP_DIR, LOGO_DIR]) fs.mkdirSync(d, { recursive: true });
+for (const d of [DATA_DIR, BACKUP_DIR, LOGO_DIR, SLIP_DIR]) fs.mkdirSync(d, { recursive: true });
 if (!fs.existsSync(DATA_FILE)) {
   const seed = JSON.parse(fs.readFileSync(SEED, 'utf8'));
   if (!Object.keys(seed.periods).length) { // starter budget: create the current month from the recurring bills
@@ -58,7 +60,7 @@ const sameHash = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').up
 
 // ---------- helpers ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+  '.json': 'application/json', '.mjs': 'text/javascript; charset=utf-8', '.pdf': 'application/pdf', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 const SEC_HEADERS = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
@@ -74,6 +76,14 @@ function readBody(req, limit = 5e6) {
     let size = 0; const chunks = [];
     req.on('data', c => { size += c.length; if (size > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (e) { reject(e); } });
+    req.on('error', reject);
+  });
+}
+function readBuf(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => { size += c.length; if (size > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
@@ -230,6 +240,23 @@ async function handle(req, res) {
       }).catch(e => ({ code: 500, body: { error: String(e) } })));
       return send(res, result.code, result.body);
     }
+    const slip = p.match(/^\/api\/payslips\/([a-z0-9]{6,24})(?:\.pdf)?$/);
+    if (slip) {
+      const file = path.join(SLIP_DIR, slip[1] + '.pdf');
+      if (req.method === 'PUT') {
+        const buf = await readBuf(req, 10e6).catch(() => null);
+        if (!buf || buf.subarray(0, 5).toString() !== '%PDF-') return send(res, 400, { error: 'expected a PDF up to 10MB' });
+        await fsp.writeFile(file, buf);
+        return send(res, 200, { ok: true, bytes: buf.length });
+      }
+      if (req.method === 'DELETE') { await fsp.unlink(file).catch(() => {}); return send(res, 200, { ok: true }); }
+      if (req.method === 'GET') {
+        const buf = await fsp.readFile(file).catch(() => null);
+        if (!buf) return send(res, 404, 'no file');
+        res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="payslip-${slip[1]}.pdf"`, 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'self'" });
+        return res.end(buf);
+      }
+    }
     if (p === '/api/backups' && req.method === 'GET') {
       const files = (await fsp.readdir(BACKUP_DIR)).filter(f => f.endsWith('.json')).sort().reverse();
       return send(res, 200, files);
@@ -243,6 +270,15 @@ async function handle(req, res) {
       return res.end(img.buf);
     }
     return send(res, 404, { error: 'not found' });
+  }
+
+  // shared logic + pdf.js for reading payslips in the browser
+  const extra = { '/core.js': path.join(__dirname, 'lib', 'core.js'), '/vendor/pdf.min.mjs': path.join(PDFJS, 'pdf.min.mjs'), '/vendor/pdf.worker.min.mjs': path.join(PDFJS, 'pdf.worker.min.mjs') }[p];
+  if (extra) {
+    const buf = await fsp.readFile(extra).catch(() => null);
+    if (!buf) return send(res, 404, 'not found');
+    res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': p.startsWith('/vendor/') ? 'public, max-age=604800' : 'no-cache' });
+    return res.end(buf);
   }
 
   // static files

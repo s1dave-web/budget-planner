@@ -1,0 +1,10 @@
+{
+  "name": "budget-planner",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Self-hosted household budget planner with a Claude MCP connector",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "pdfjs-dist": "^5.4.0" },
+  "license": "MIT"
+}

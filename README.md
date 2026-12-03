@@ -44,6 +44,16 @@ budget.example.com {
 - **Pay** is a UK PAYE take-home calculator (tax, NI, pension type, P11D benefits). The rates are editable for future tax years.
 - **Logos**: set a payee's *Logo* field to its website (e.g. `octopus.energy`). The server fetches the icon once and caches it in the data volume, so your phone never contacts a third party.
 
+## Payslips: estimated vs verified
+
+Salary payments start out **Estimated** (amber badge). On the **Pay** tab, use **Upload payslip** to add a PDF. It's read in your browser, the figures are filled in for you to check (with a live "adds up" check), and saving it:
+
+- stores the PDF on your server (`payslips/` in the data volume)
+- replaces that pay period's estimated salary with the real net pay, marked **✓ Payslip**
+- adds it to the tax-year totals (6 Apr–5 Apr), compared with the calculator's estimate
+
+Scanned or image-only PDFs have no text to read, so use **Enter manually** for those. Via the Claude connector you can also drop a payslip into a chat and ask Claude to record it (`record_payslip`).
+
 ## Connect Claude (MCP)
 
 The container also serves an MCP connector at `https://your-domain/mcp`, so you can ask Claude things like *"what's left over in March?"*, *"car insurance went up to £410"*, or *"tick off this month's mortgage"*.
@@ -52,7 +62,7 @@ The container also serves an MCP connector at `https://your-domain/mcp`, so you 
 2. In Claude, go to **Settings → Connectors → Add custom connector**. Name it *Budget Planner*, set the URL to `https://your-domain/mcp`, and leave the advanced OAuth fields empty.
 3. Click **Connect**. A Budget Planner page opens. Enter your planner password and press **Allow access**.
 
-That works on the web, desktop and mobile apps. Tools: summary, months, search, add/update/delete/tick-off payments, create months, recurring bills, payees & logos, debts, take-home calculator. Each change Claude makes is saved like any other edit (with a backup), and an open web app picks it up within about 20 seconds.
+That works on the web, desktop and mobile apps. Tools: summary, months, search, payslips, add/update/delete/tick-off payments, create months, recurring bills, payees & logos, debts, take-home calculator. Each change Claude makes is saved like any other edit (with a backup), and an open web app picks it up within about 20 seconds.
 
 **Security:** the sign-in only accepts redirects to claude.ai / claude.com (add others with `OAUTH_REDIRECT_HOSTS`). Access tokens last 1 hour and refresh tokens 90 days. To cut off a connected app, delete its entry from `oauth-clients.json` in the data volume and restart.
 
