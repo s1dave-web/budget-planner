@@ -1,0 +1,42 @@
+// Run with: npm test
+const test = require('node:test');
+const assert = require('node:assert');
+const C = require('../lib/core');
+
+test('column-style payslip (labels and values on separate lines)', () => {
+  const { items } = require('./fixtures/columns-layout.json');
+  const { fields, found } = C.parsePayslip(C.linesFromItems(items), false);
+  assert.deepStrictEqual(
+    { payDate: fields.payDate, taxCode: fields.taxCode, gross: fields.gross, tax: fields.tax, ni: fields.ni, pension: fields.pension, net: fields.net, other: fields.other, pensionSacrifice: fields.pensionSacrifice },
+    { payDate: '2026-11-23', taxCode: '1257L', gross: 3000, tax: 400, ni: 150, pension: 150, net: 2450, other: 0, pensionSacrifice: true });
+  assert.ok(found >= 7);
+  assert.strictEqual(C.normaliseSlip(fields).difference, 0);
+});
+
+test('simple one-line-per-figure payslip with YTD and employer pension', () => {
+  const lines = ['Payment date: 23 Feb 2027   Tax code 1285L   NI letter A', 'Gross pay   £3,421.50', 'Income Tax   £506.40', 'Employee NI   £219.30',
+    'Pension (salary sacrifice)   £177.94', 'Employer pension contribution   £300.00', 'Taxable pay to date   £30,123.00', 'Tax paid to date   £5,100.00', 'Take home pay   £2,695.80'];
+  const { fields } = C.parsePayslip(lines, false);
+  assert.strictEqual(fields.payDate, '2027-02-23');
+  assert.deepStrictEqual([fields.gross, fields.tax, fields.ni, fields.pension, fields.net], [3421.5, 506.4, 219.3, 177.94, 2695.8]);
+  assert.strictEqual(fields.pensionSacrifice, true);
+});
+
+test('pension taken after gross, with This Period / YTD columns', () => {
+  const lines = ['Pay Date: 22/01/2027', 'Tax Code: 1285L', 'Total Gross Pay  3,792.81  35,923.10', 'PAYE Tax  512.20  5,980.10', 'National Insurance  249.18  2,401.90',
+    'Pension  169.02  1,690.20', 'Employer Pension  253.53  2,535.30', 'Net Pay  2,862.41  25,850.90'];
+  const { fields } = C.parsePayslip(lines, true);
+  assert.deepStrictEqual([fields.gross, fields.tax, fields.ni, fields.pension, fields.net], [3792.81, 512.2, 249.18, 169.02, 2862.41]);
+  assert.strictEqual(fields.pensionSacrifice, false);
+});
+
+test('pay periods: a payslip links to the salary in its period', () => {
+  const D = { settings: { payday: 23 }, payees: {}, recurring: [], debts: [], pay: {}, periods: {
+    '2027-01': { payday: '2027-01-22', items: [{ id: 'a', date: '2027-01-22', payee: 'SALARY', amount: 3000, kind: 'in', paid: false }] },
+    '2027-02': { payday: '2027-02-23', items: [] } } };
+  const slip = C.normaliseSlip({ id: 'slip000001', payDate: '2027-02-20', gross: 3000, tax: 400, ni: 150, pension: 0, net: 2450 });
+  const r = C.applyPayslip(D, slip);
+  assert.strictEqual(r.month, '2027-01');                // paid before the Feb payday -> January period
+  assert.strictEqual(D.periods['2027-01'].items[0].amount, 2450);
+  assert.strictEqual(D.periods['2027-01'].items[0].verified, true);
+});

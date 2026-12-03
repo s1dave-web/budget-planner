@@ -580,61 +580,13 @@ let pdfjs = null;
 async function pdfLines(bytes) {
   if (!pdfjs) { pdfjs = await import('/vendor/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs'; }
   const doc = await pdfjs.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise;
-  const lines = [];
+  const items = [];
   for (let n = 1; n <= Math.min(doc.numPages, 3); n++) {
-    const tc = await (await doc.getPage(n)).getTextContent(), rows = [];
-    for (const it of tc.items) {
-      if (!it.str || !it.str.trim()) continue;
-      const x = it.transform[4], y = it.transform[5];
-      let r = rows.find(r => Math.abs(r.y - y) < 3); if (!r) rows.push(r = { y, parts: [] });
-      r.parts.push({ x, s: it.str.trim() });
-    }
-    rows.sort((a, b) => b.y - a.y).forEach(r => lines.push(r.parts.sort((a, b) => a.x - b.x).map(p => p.s).join('  ')));
+    const tc = await (await doc.getPage(n)).getTextContent();
+    for (const it of tc.items) if (it.str && it.str.trim()) items.push({ page: n, x: it.transform[4], y: it.transform[5], s: it.str.trim() });
   }
+  const lines = Core.linesFromItems(items);
   return lines;
-}
-const AMT = /\(?-?£?\s?\d{1,3}(?:,\d{3})*\.\d{2}\)?-?|\(?-?£?\s?\d+\.\d{2}\)?-?/g;
-const amountsIn = (t) => (t.match(AMT) || []).map(x => parseFloat(x.replace(/[^\d.]/g, '')));
-function parsePayslip(lines) {
-  const YTD = /year\s*to\s*date|\bytd\b|to\s+date|cumulative|\btd\b/i;
-  const pick = (re, skip) => {
-    for (const l of lines) {
-      const m = l.match(re); if (!m || (skip && skip.test(l))) continue;
-      const around = l.slice(Math.max(0, m.index - 12), m.index + m[0].length + 14);
-      if (YTD.test(around)) continue;
-      const a = amountsIn(l.slice(m.index + m[0].length)); if (a.length) return a[0];
-    }
-    return null;
-  };
-  const f = {
-    gross: pick(/total\s+gross(\s+pay)?|gross\s+(pay|earnings|salary)|total\s+(payments|earnings)|\bgross\b/i, /taxable|for\s+tax|\bni\b/i),
-    tax: pick(/paye(\s+income)?\s+tax|income\s+tax|\bpaye\b|\btax\b/i, /tax\s*(code|period|year|week|month|ref|office|district|basis)|taxable|before\s+tax/i),
-    ni: pick(/national\s+insurance(\s+contributions?)?|\bee\s*ni\b|\bnic\b|\bn\.?i\.?\b/i, /\bni\s*(no|number|cat|category|letter|table)|employer|\ber\s*ni|ni\s*able|nicable|earnings\s+for/i),
-    pension: pick(/(employee\s+|ee\s+)?pension(\s+(contribution|deduction|ee))?|\bavc\b|sal(ary)?\s*sac(rifice)?/i, /employer|\ber\s|\ber\b|er's|company\s+pension|scheme\s*(name|ref)|pensionable/i),
-    studentLoan: pick(/student\s+loan|post\s*grad(uate)?\s+loan|\bpgl\b/i, /plan\s*(type|\d)\s*$/i),
-    net: pick(/net\s+pay(ment)?|take\s*-?\s*home|amount\s+(paid|payable)|net\s+amount|net\s+salary|\bnet\b/i, /\bnet\s+of\b/i),
-  };
-  const all = lines.join('\n');
-  const tc = all.match(/tax\s*code[:\s]*([A-Z]{0,2}\d{1,5}[A-Z]{1,2}|[SC]?BR|[SC]?D[0-2]|NT|0T|K\d{1,5})\b/i) || all.match(/\b(\d{3,5}[LMNT]|[SC]\d{3,5}L)\b/);
-  const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
-  const toIso = (s) => {
-    let m = s.match(/([0-3]?\d)[\/.\-]([01]?\d)[\/.\-](\d{4}|\d{2})/);
-    if (m) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; return `${y}-${pad(+m[2])}-${pad(+m[1])}`; }
-    m = s.match(/([0-3]?\d)(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\s+(\d{4})/);
-    if (m && MON[m[2].slice(0, 3).toLowerCase()]) return `${m[3]}-${pad(MON[m[2].slice(0, 3).toLowerCase()])}-${pad(+m[1])}`;
-    return null;
-  };
-  const dl = all.match(/(pay|payment|process(ing)?|paid)\s*(date|on)[:\s]*([^\n]{0,24})/i);
-  const anyDate = all.match(/[0-3]?\d[\/.\-][01]?\d[\/.\-](?:\d{4}|\d{2})|[0-3]?\d(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{4}/i);
-  const payDate = (dl && toIso(dl[4])) || (anyDate && toIso(anyDate[0])) || null;
-  const found = Object.values(f).filter(v => v != null).length + (payDate ? 1 : 0) + (tc ? 1 : 0);
-  const out = { payDate, taxCode: tc ? tc[1].toUpperCase() : '', ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v ?? 0])), other: 0 };
-  // does it add up with the pension taken off gross, or was it salary-sacrificed before gross?
-  const rest = out.gross - out.tax - out.ni - out.studentLoan - out.net;
-  out.pensionSacrifice = out.pension > 0 && Math.abs(rest) < 0.02 ? true : (out.pension > 0 && Math.abs(rest - out.pension) < 0.02 ? false : D.pay.pensionType === 'sacrifice');
-  const left = Math.round((rest - (out.pensionSacrifice ? 0 : out.pension)) * 100) / 100;
-  if (left > 0.009 && f.net != null && f.gross != null) out.other = left; // unlabelled deductions
-  return { fields: out, found };
 }
 function editSlip(id, prefill, file) {
   const ex = id ? D.payslips.find(x => x.id === id) : null;
@@ -699,7 +651,7 @@ async function uploadSlip(file) {
   if (file.size > 10e6) return toast('That PDF is over 10MB');
   toast('Reading payslip…');
   let parsed = { fields: {}, found: 0 };
-  try { parsed = parsePayslip(await pdfLines(new Uint8Array(await file.arrayBuffer()))); }
+  try { parsed = Core.parsePayslip(await pdfLines(new Uint8Array(await file.arrayBuffer())), D.pay.pensionType === 'sacrifice'); }
   catch (e) { console.warn(e); toast('Couldn’t read text from that PDF — enter the figures by hand'); }
   editSlip(null, parsed, file);
 }
