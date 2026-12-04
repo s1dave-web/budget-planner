@@ -136,9 +136,19 @@ h2::after { content: ''; flex: 1; height: 1px; background: var(--rule); }
 .seg button.on { background: var(--sheet); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 
 /* ---------- month index tabs ---------- */
-.chips { display: flex; gap: 4px; overflow-x: auto; padding: 8px 2px 0; margin: 0 0 18px; scrollbar-width: none; scroll-snap-type: x proximity; border-bottom: 2px solid var(--rule); }
+.tabyears { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; }
+.tabyears .btn { padding: 4px 10px; font-size: 16px; }
+.tabbar { position: relative; margin: 0 0 18px; border-bottom: 2px solid var(--rule); }
+.chips { display: flex; gap: 4px; overflow-x: auto; padding: 8px 2px 0; margin: 0; scrollbar-width: none; scroll-padding: 0 36px; }
+.tabarrow { position: absolute; top: 8px; bottom: 0; z-index: 3; width: 34px; border: 0; cursor: pointer; font: 700 20px/1 var(--sans); color: var(--ink); display: none; }
+.tabarrow.l { left: 0; background: linear-gradient(90deg, var(--paper) 55%, transparent); text-align: left; padding-left: 4px; }
+.tabarrow.r { right: 0; background: linear-gradient(270deg, var(--paper) 55%, transparent); text-align: right; padding-right: 4px; }
+.tabbar.can-l .tabarrow.l, .tabbar.can-r .tabarrow.r { display: block; }
+.daysep .when { font: 600 12px/1 var(--sans); color: var(--ink-3); letter-spacing: .02em; margin-left: 6px; }
+.daysep .when.today { color: var(--accent); }
+.daysep .when.late { color: var(--out); }
 .chips::-webkit-scrollbar { display: none; }
-.chip { flex: none; scroll-snap-align: center; border: 1px solid var(--rule); border-bottom: 0; background: var(--paper-2); border-radius: 8px 8px 0 0; padding: 7px 12px 6px; cursor: pointer; text-align: left; min-width: 72px; color: var(--ink-2); margin-bottom: -2px; position: relative; top: 3px; transition: top .12s; }
+.chip { flex: none; border: 1px solid var(--rule); border-bottom: 0; background: var(--paper-2); border-radius: 8px 8px 0 0; padding: 7px 12px 6px; cursor: pointer; text-align: left; min-width: 72px; color: var(--ink-2); margin-bottom: -2px; position: relative; top: 3px; transition: top .12s; }
 .chip:hover { top: 0; }
 .chip b { display: block; font: 600 15px/1.2 var(--serif); color: var(--ink); }
 .chip small { font: 600 15px/1 var(--hand); }
