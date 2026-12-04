@@ -34,6 +34,8 @@ const nextKey = (k) => { const [y, m] = keyParts(k); return m === 12 ? `${y + 1}
 const prevKey = (k) => { const [y, m] = keyParts(k); return m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`; };
 const keyLabel = (k, long) => { const [y, m] = keyParts(k); return long ? `${MONTHS[m - 1]} ${y}` : MONTHS[m - 1]; };
 const fmtDate = (s, withDay = true) => { const d = parse(s); return `${withDay ? DAYS[d.getDay()] + ' ' : ''}${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const daysUntil = (s) => Math.round((parse(s) - parse(today())) / 864e5);
+const whenLabel = (n) => n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 0 ? `in ${n} days` : `${-n} days ago`;
 const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10] || 'th');
 
 const defaultPayday = (k) => Core.defaultPayday(D, k);
@@ -175,10 +177,16 @@ function render() {
   const fn = { overview: vOverview, month: vMonth, bills: vBills, debts: vDebts, savings: vSavings, pay: vPay, settings: vSettings }[view] || vOverview;
   try { main.innerHTML = fn(); }
   catch (e) { console.error(e); main.innerHTML = `<div class="card taped" style="margin-top:20px"><div class="empty">Something went wrong showing this page.</div><p class="sub" style="text-align:center">${esc(e.message)} — the other pages still work. Please report this so it can be fixed.</p></div>`; }
-  if (view === 'month') $('.chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  if (view === 'month') { const c = $('.chips'), on = $('.chip.on'); if (c && on) c.scrollLeft = on.offsetLeft - (c.clientWidth - on.offsetWidth) / 2; tabArrows(); }
   if (view === 'pay') payLive();
   if (view === 'settings') { refreshPushUI(); fillIntegrations(); }
 }
+function tabArrows() {
+  const c = $('.chips'); if (!c) return;
+  const upd = () => { const bar = c.parentElement; bar.classList.toggle('can-l', c.scrollLeft > 2); bar.classList.toggle('can-r', c.scrollLeft + c.clientWidth < c.scrollWidth - 2); };
+  c.onscroll = upd; upd();
+}
+window.addEventListener('resize', () => view === 'month' && tabArrows());
 const yearSeg = () => `<div class="seg">${years().filter(y => yearKeys(y).length > 1 || y === year).map(y => `<button data-act="year" data-y="${y}" class="${y === year ? 'on' : ''}">${y}</button>`).join('')}</div>`;
 
 // ---- overview
@@ -258,16 +266,29 @@ function itemRow(i, k) {
 function vMonth() {
   if (!D.periods[selKey]) selKey = currentKey();
   const k = selKey, p = D.periods[k], T = periodTotals(k), cur = currentKey();
-  const chips = keys().map(kk => { const t = periodTotals(kk); return `<button class="chip ${kk === k ? 'on' : ''} ${kk === cur ? 'now' : ''}" data-act="goto" data-k="${kk}"><b>${keyLabel(kk)} ${kk.slice(2, 4)}</b><small class="num">${money(Math.round(t.left))}</small></button>`; }).join('');
+  // Tabs show one year at a time (max 12), with a year switcher, so none are hidden off the edge.
+  const ky = +k.slice(0, 4), ys = years(), lastKey = keys().slice(-1)[0];
+  const chips = yearKeys(ky).map(kk => { const t = periodTotals(kk); return `<button class="chip ${kk === k ? 'on' : ''} ${kk === cur ? 'now' : ''}" data-act="goto" data-k="${kk}"><b>${keyLabel(kk)} ${kk.slice(2, 4)}</b><small class="num">${money(Math.round(t.left))}</small></button>`; }).join('');
+  const yi = ys.indexOf(ky);
+  const ySwitch = `<div class="tabyears"><button class="btn sm ghost" data-act="month-year" data-y="${ys[yi - 1] ?? ''}" ${yi > 0 ? '' : 'disabled'} aria-label="Previous year">‹</button><div class="seg">${ys.map(y => `<button data-act="month-year" data-y="${y}" class="${y === ky ? 'on' : ''}">${y}</button>`).join('')}</div><button class="btn sm ghost" data-act="month-year" data-y="${ys[yi + 1] ?? ''}" ${yi < ys.length - 1 ? '' : 'disabled'} aria-label="Next year">›</button></div>`;
   const items = [...p.items].sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'in' ? -1 : 1));
   let list = '', last = '';
-  for (const i of items) { if (i.date !== last) { list += `<div class="daysep">${fmtDate(i.date)}</div>`; last = i.date; } list += itemRow(i, k); }
+  for (const i of items) {
+    if (i.date !== last) {
+      const n = daysUntil(i.date), open = items.some(x => x.date === i.date && !x.paid);
+      const when = n >= 0 ? whenLabel(n) : open ? whenLabel(n) : '';
+      list += `<div class="daysep">${fmtDate(i.date)}${when ? ` <span class="when ${n < 0 ? 'late' : n === 0 ? 'today' : ''}">${when}</span>` : ''}</div>`;
+      last = i.date;
+    }
+    list += itemRow(i, k);
+  }
   return `
   <div class="head"><div><h1>${keyLabel(k, true)}</h1><div class="sub">Pay period ${fmtDate(periodStart(k), false)} – ${fmtDate(periodEnd(k), false)} · <a href="#" data-act="edit-payday">payday ${fmtDate(periodStart(k))}</a></div></div>
     <div class="row-btns"><button class="btn sm primary" data-act="stmt">⇪ Import statement</button><button class="btn sm" data-act="fill">↻ Add missing bills</button><button class="btn sm" data-act="all-paid">✓ Mark all paid</button><button class="btn sm ghost danger" data-act="del-period">Delete</button></div></div>
-  <div class="chips">${chips}<button class="chip" data-act="new-period"><b>＋</b><small>Next month</small></button></div>
+  ${ySwitch}
+  <div class="tabbar"><button class="tabarrow l" data-act="tab-scroll" data-dir="-1" aria-label="Scroll tabs left">‹</button><div class="chips">${chips}${k.slice(0, 4) === lastKey.slice(0, 4) ? '<button class="chip" data-act="new-period"><b>＋</b><small>Next month</small></button>' : ''}</div><button class="tabarrow r" data-act="tab-scroll" data-dir="1" aria-label="Scroll tabs right">›</button></div>
   <div class="grid g3">
-    <div class="card stat"><div class="label">In</div><div class="value num pos">${money(T.inc)}</div><div class="hint">${(() => { const sal = p.items.filter(i => i.payee === 'SALARY' && i.kind === 'in'); return !sal.length ? '' : sal.every(i => i.verified) ? '✓ Salary verified' : 'Salary estimated'; })()}</div></div>
+    <div class="card stat"><div class="label">In</div><div class="value num pos">${money(T.inc)}</div><div class="hint">${(() => { const sal = p.items.filter(i => i.payee === 'SALARY' && i.kind === 'in'); const nxt = sal.filter(i => !i.paid && daysUntil(i.date) >= 0).map(i => daysUntil(i.date)).sort((a, b) => a - b)[0]; const v = !sal.length ? '' : sal.every(i => i.verified) ? '✓ Salary verified' : 'Salary estimated'; return [nxt != null ? `<b>Payday ${whenLabel(nxt)}</b>` : '', v].filter(Boolean).join(' · '); })()}</div></div>
     <div class="card stat"><div class="label">Out</div><div class="value num">${money(T.out)}</div><div class="bar" style="margin-top:10px"><i style="width:${T.out ? T.paidOut / T.out * 100 : 0}%"></i></div><div class="hint">${money(T.paidOut)} paid · ${money(T.toPay)} to go</div></div>
     <div class="card stat hero"><div class="label">Left over</div><div class="value num ${T.left >= 0 ? 'pos' : 'neg'}">${money(T.left)}</div></div>
   </div>
@@ -1320,6 +1341,8 @@ document.addEventListener('click', async (e) => {
     case 'year': year = +el.dataset.y; render(); break;
     case 'cat': { const c = el.dataset.c; openCats.has(c) ? openCats.delete(c) : openCats.add(c); render(); break; }
     case 'nav': go(el.dataset.v); break;
+    case 'month-year': { const y = +el.dataset.y; if (!y) break; const ks = yearKeys(y), cur = currentKey(); selKey = ks.includes(cur) ? cur : ks[0]; year = y; render(); break; }
+    case 'tab-scroll': { const c = $('.chips'); c?.scrollBy({ left: +el.dataset.dir * c.clientWidth * 0.7, behavior: 'smooth' }); break; }
     case 'goto': selKey = k; year = +k.slice(0, 4); view === 'month' ? render() : go('month'); break;
     case 'toggle-paid': { e.stopPropagation(); const it = D.periods[k].items.find(i => i.id === el.dataset.id); it.paid = !it.paid; commit(); break; }
     case 'edit-item': editItem(k, el.dataset.id); break;
