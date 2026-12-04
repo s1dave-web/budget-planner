@@ -575,29 +575,31 @@ async function fillIntegrations() {
   const t = $('#t212-card'), h = $('#ha-card'); if (!t && !h) return;
   try {
     const [ts, hs] = await Promise.all([api('/api/t212').then(r => r.json()), api('/api/solar-ha').then(r => r.json())]);
-    if (t) t.innerHTML = ts.configured
-      ? `<p class="sub" style="margin-top:0">Connected (key ${esc(ts.keyHint)}). Last sync ${ago(ts.lastSync)}${ts.lastError ? ` · <span class="neg">${esc(ts.lastError)}</span>` : ''}. Syncs every 6 hours.</p><div class="row-btns"><button class="btn sm primary" data-act="t212-sync">Sync now</button><button class="btn sm" data-act="t212-setup">Change key</button><button class="btn sm ghost danger" data-act="t212-off">Disconnect</button></div>`
-      : `<p class="sub" style="margin-top:0">Keeps your Stocks ISA value, fund split, deposits (for the ISA allowance) and dividends up to date. The SIPP and Cash ISA aren’t in Trading 212’s API yet.</p><button class="btn sm primary" data-act="t212-setup">Connect</button>`;
+    if (t) t.innerHTML = `<p class="sub" style="margin-top:0">Keeps each account’s value, fund split, deposits and dividends up to date, every 6 hours. Each Trading 212 account needs its own API key. The SIPP and Cash ISA aren’t in Trading 212’s API yet.</p>
+      ${(ts.connections || []).map(c => `<div class="mini-row"><span><b>${esc(c.label)}</b> <small class="sub">key ${esc(c.keyHint || '')} · synced ${ago(c.lastSync)}</small>${c.lastError ? `<br><small class="neg">${esc(c.lastError)}</small>` : ''}</span><button class="btn sm" data-act="t212-sync" data-id="${esc(c.id)}">Sync</button><button class="btn sm ghost danger" data-act="t212-off" data-id="${esc(c.id)}">Remove</button></div>`).join('')}
+      <div class="row-btns" style="margin-top:10px"><button class="btn sm primary" data-act="t212-setup">${ts.configured ? '＋ Connect another account' : 'Connect'}</button></div>`;
     if (h) h.innerHTML = hs.configured
       ? `<p class="sub" style="margin-top:0">Monthly figures sync every hour${hs.lastSync ? ` · last ${ago(hs.lastSync)}` : ''}${hs.region ? ` · Octopus region ${esc(hs.region)}` : ''}.${hs.consumption && hs.import_cost ? '' : ' <span class="neg">Add the house consumption and grid cost sensors for the full saving.</span>'}${hs.lastError ? ` <span class="neg">${esc(hs.lastError)}</span>` : ''}</p><div class="row-btns"><button class="btn sm primary" data-act="ha-sync">Sync now</button><button class="btn sm" data-act="ha-setup">Change</button><button class="btn sm ghost danger" data-act="ha-off">Disconnect</button></div>`
       : `<p class="sub" style="margin-top:0">Fills in solar savings every month automatically — history included — from Home Assistant’s energy statistics.</p><button class="btn sm primary" data-act="ha-setup">Connect</button>`;
   } catch {}
 }
 function t212Setup() {
-  const isas = (D.savings?.accounts || []).filter(a => a.type === 'stocks_isa');
-  openSheet(`<h3>Connect Trading 212</h3>
-    <p class="sub" style="margin-top:-8px">In the Trading 212 app: <b>Settings → API (Beta) → Generate API key</b> on your Stocks ISA. Give it read permissions only (Account data, Portfolio, History) — no trading. You can also restrict it to your server’s IP address.</p>
+  const accs = (D.savings?.accounts || []);
+  const opts = (kind) => accs.filter(a => a.type === kind || (kind === 'invest' && a.type === 'other')).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('') + '<option value="">Create a new one</option>';
+  openSheet(`<h3>Connect a Trading 212 account</h3>
+    <p class="sub" style="margin-top:-8px">In the Trading 212 app, switch to the account, then <b>Settings → API (Beta) → Generate API key</b>. Give it read permissions only (Account data, Portfolio, History) — no trading. You can also restrict it to your server’s IP address.</p>
+    <div class="frow">${F('Which account', `<select name="kind"><option value="stocks_isa">Stocks & Shares ISA</option><option value="invest">Invest</option></select>`)}${F('Update this planner account', `<select name="account">${opts('stocks_isa')}</select>`)}</div>
     <div class="frow">${F('API key', `<input name="key" autocomplete="off">`)}${F('API secret', `<input name="secret" type="password" autocomplete="off">`)}</div>
-    <div class="frow">${F('Update this account', `<select name="account">${isas.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}<option value="">Create a new one</option></select>`)}<div></div></div>
-    <p class="sub">The key is stored on your server only, not in your budget data or backups.</p>
+    <p class="sub">Keys are stored on your server only, not in your budget data or backups.</p>
     <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Connect & sync</button></div>`, (el) => {
+    el.querySelector('[name=kind]').onchange = () => { el.querySelector('[name=account]').innerHTML = opts(val('kind')); };
     el.onclick = async (e) => {
       const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
       if (s === 'cancel') return closeSheet();
       const b = e.target.closest('button'); b.disabled = true; b.textContent = 'Syncing… (first sync can take a minute)';
-      const r = await api('/api/t212', { method: 'PUT', body: JSON.stringify({ key: val('key'), secret: val('secret'), account: val('account') || null }) }); const j = await r.json();
+      const r = await api('/api/t212', { method: 'PUT', body: JSON.stringify({ key: val('key'), secret: val('secret'), kind: val('kind'), account: val('account') || null }) }); const j = await r.json();
       if (!r.ok) { b.disabled = false; b.textContent = 'Connect & sync'; return toast(j.error || 'Failed'); }
-      closeSheet(); toast(`Synced: ${money(j.value, { pence: true })}`); await refreshFromServer();
+      closeSheet(); toast(`Synced ${j.name}: ${money(j.value, { pence: true })}`); await refreshFromServer();
     };
   });
 }
@@ -623,7 +625,7 @@ function haSetup() {
 
 // ---- savings & pensions
 const HOLD_COLORS = ['#2f6f5e', '#c9893a', '#5b7cfa', '#b4534a', '#8b5cf6', '#14b8a6', '#ec4899', '#64748b'];
-const TYPE_COLOR = { sipp: '#5b7cfa', workplace: '#8b5cf6', stocks_isa: '#2f6f5e', cash_isa: '#14b8a6', lisa: '#c9893a', savings: '#0ea5e9', other: '#64748b' };
+const TYPE_COLOR = { sipp: '#5b7cfa', workplace: '#8b5cf6', stocks_isa: '#2f6f5e', cash_isa: '#14b8a6', lisa: '#c9893a', invest: '#0f766e', savings: '#0ea5e9', other: '#64748b' };
 const accounts = () => ((D.savings ||= { accounts: [] }).accounts ||= []);
 const debtsToday = () => sum(D.debts.map(d => debtStats(d).now));
 const pct = (n) => n == null ? '—' : `${Math.round(n * 10) / 10}%`;
@@ -1369,9 +1371,9 @@ document.addEventListener('click', async (e) => {
     case 'stmt': importStatement(); break;
     case 't212-setup': t212Setup(); break;
     case 'ha-setup': haSetup(); break;
-    case 't212-sync': { toast('Syncing with Trading 212…'); const r = await api('/api/t212/sync', { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Trading 212: ${money(j.value, { pence: true })}`); await refreshFromServer(); } break; }
+    case 't212-sync': { toast('Syncing with Trading 212…'); const r = await api('/api/t212/sync' + (el.dataset.id ? '?id=' + encodeURIComponent(el.dataset.id) : ''), { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Trading 212: ${money(j.value, { pence: true })}`); await refreshFromServer(); } break; }
     case 'ha-sync': { toast('Syncing with Home Assistant…'); const r = await api('/api/solar-ha/poll', { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Synced ${j.last?.months ?? 0} months`); await refreshFromServer(); fillIntegrations(); } break; }
-    case 't212-off': if (confirm('Disconnect Trading 212? The account and its history stay.')) { await api('/api/t212', { method: 'DELETE' }); fillIntegrations(); } break;
+    case 't212-off': if (confirm('Disconnect this Trading 212 account? It stays in the planner with its history.')) { await api('/api/t212' + (el.dataset.id ? '?id=' + encodeURIComponent(el.dataset.id) : ''), { method: 'DELETE' }); fillIntegrations(); } break;
     case 'ha-off': if (confirm('Disconnect Home Assistant? Months already recorded stay.')) { await api('/api/solar-ha', { method: 'DELETE' }); fillIntegrations(); } break;
     case 'sv-bal': editBalance(el.dataset.id); break;
     case 'sv-add': editContribution(el.dataset.id); break;

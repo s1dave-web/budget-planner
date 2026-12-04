@@ -368,8 +368,8 @@ async function handle(req, res) {
     if (p === '/api/push/test' && req.method === 'POST') return send(res, 200, { sent: await notifier.test() });
     if (p === '/api/t212' && req.method === 'GET') return send(res, 200, t212.status());
     if (p === '/api/t212' && req.method === 'PUT') { const b = await readBody(req, 1e4).catch(() => ({})); try { return send(res, 200, await t212.configure(b)); } catch (e) { return send(res, 400, { error: e.message }); } }
-    if (p === '/api/t212' && req.method === 'DELETE') { await t212.remove(); return send(res, 200, { ok: true }); }
-    if (p === '/api/t212/sync' && req.method === 'POST') { try { return send(res, 200, await t212.sync()); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p === '/api/t212' && req.method === 'DELETE') { await t212.remove(url.searchParams.get('id')); return send(res, 200, { ok: true }); }
+    if (p === '/api/t212/sync' && req.method === 'POST') { try { return send(res, 200, await t212.sync({ id: url.searchParams.get('id') || undefined })); } catch (e) { return send(res, 400, { error: e.message }); } }
     if (p === '/api/solar-ha' && req.method === 'GET') return send(res, 200, solarHA.status());
     if (p === '/api/solar-ha' && req.method === 'PUT') { const b = await readBody(req, 1e4).catch(() => ({})); try { return send(res, 200, await solarHA.configure(b)); } catch (e) { return send(res, 400, { error: e.message }); } }
     if (p === '/api/solar-ha' && req.method === 'DELETE') { await solarHA.remove(); return send(res, 200, { ok: true }); }

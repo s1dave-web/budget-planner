@@ -72,7 +72,7 @@ On first start after updating, the server reads the employer pension line from p
 
 ## Trading 212 sync
 
-Settings → **Trading 212** → Connect. In the Trading 212 app go to *Settings → API (Beta)* on your Stocks ISA and generate a key with read-only permissions (account data, portfolio, history). Every 6 hours the server updates the account's value, fund split, deposits and withdrawals (these count toward the ISA allowance; transfers in from another ISA don't) and dividends. The key is stored in `/data/t212.json` on the server, not in your budget data or exports. Trading 212's API doesn't cover SIPP or Cash ISA accounts yet.
+Settings → **Trading 212** → Connect. Each Trading 212 account (Stocks ISA, Invest) needs its own key, and you can connect as many as you like. In the Trading 212 app, switch to the account, go to *Settings → API (Beta)* and generate a key with read-only permissions (account data, portfolio, history). Every 6 hours the server updates the account's value, fund split, deposits and withdrawals (these count toward the ISA allowance; transfers in from another ISA don't) and dividends. The key is stored in `/data/t212.json` on the server, not in your budget data or exports. Trading 212's API doesn't cover SIPP or Cash ISA accounts yet.
 
 ## Bank statement import
 
