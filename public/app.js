@@ -210,6 +210,7 @@ function vOverview() {
     <div class="card stat"><div class="label">Money in</div><div class="value num">${money(inc)}</div><div class="hint">${(() => { const sal = ks.flatMap(k => D.periods[k].items.filter(i => i.payee === 'SALARY' && i.kind === 'in')); return `${sal.filter(i => i.verified).length} of ${sal.length} salaries verified`; })()}</div></div>
     <div class="card stat"><div class="label">Money out</div><div class="value num">${money(out)}</div><div class="hint">${money(paid)} paid so far · ${out ? Math.round(paid / out * 100) : 0}%</div></div>
   </div>
+  ${currentCard()}
   <div class="card" style="margin-top:14px">
     <div class="head" style="margin-bottom:8px"><b>Month by month</b><div class="legend"><span><i style="background:var(--in)"></i>In</span><span><i style="background:var(--out)"></i>Out</span></div></div>
     ${barChart(T)}
@@ -406,7 +407,7 @@ function whatIf(id) {
       const r = Core.overpayWhatIf(D, d, baseSeries(), { monthly, from: val('from') || today(), lumps: lump ? [{ date: val('lumpDate') || today(), amount: lump }] : [], growth });
       const inv = r.invest_instead;
       $('#wi-out', el).innerHTML = r.plan.never ? '<p class="neg">At the current payment this never gets paid off.</p>' : `
-        <div class="grid" style="grid-template-columns:repeat(3,1fr);gap:10px;margin:6px 0 12px">
+        <div class="grid sheet-stats" style="margin:6px 0 12px">
           <div class="card stat"><div class="label">Paid off</div><div class="value" style="font-size:22px">${r.what_if.payoff ? mLabel(r.what_if.payoff) : '—'}</div><div class="hint">instead of ${mLabel(r.plan.payoff)}</div></div>
           <div class="card stat"><div class="label">Sooner by</div><div class="value" style="font-size:22px">${r.months_sooner != null ? `${Math.floor(r.months_sooner / 12) ? Math.floor(r.months_sooner / 12) + 'y ' : ''}${r.months_sooner % 12}m` : '—'}</div></div>
           <div class="card stat"><div class="label">Interest saved</div><div class="value num pos" style="font-size:22px">${money(Math.round(r.interest_saved))}</div><div class="hint">of ${money(Math.round(r.plan.interest))}</div></div>
@@ -555,6 +556,7 @@ function reviewStatement(st) {
       <span><b>${esc(r.description || '—')}</b> <small class="sub">${dLabel(r.date)}</small><br>
       <select data-payee="${r.id}" class="mini-sel">${payeeOpts(r.guess)}</select> <select data-cat="${r.id}" class="mini-sel">${cats.map(c => `<option ${c === (r.amount > 0 ? 'Income' : 'Other') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></span>
       <b class="num ${r.amount > 0 ? 'pos' : ''}">${r.amount > 0 ? '+' : ''}${money(Math.abs(r.amount), { pence: true })}</b></div>`).join('')}</div>` : '<p class="sub">Nothing unplanned 👌</p>'}
+    ${st.closing && D.current ? `<label class="toggle" style="margin-top:12px"><input type="checkbox" name="setbal" checked> Set ${esc(D.current.name || 'current account')} to <b>${money(st.closing.balance, { pence: true })}</b> (balance on ${fmtDate(st.closing.date, false)})</label>` : ''}
     <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="apply">Apply</button></div>`, (el) => {
     el.onclick = (e) => {
       const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
@@ -565,6 +567,7 @@ function reviewStatement(st) {
         return q(`[data-add="${r.id}"]`).checked ? { id: r.id, action: 'add', payee: q(`[data-payee="${r.id}"]`).value || null, category: q(`[data-cat="${r.id}"]`).value, name: r.description } : { id: r.id, action: 'skip' };
       });
       const res = Core.applyStatement(D, rows, dec);
+      if (st.closing && D.current && el.querySelector('[name=setbal]')?.checked) Core.setCurrentBalance(D, st.closing.balance, { date: st.closing.date, note: 'From statement' });
       closeSheet(); commit(); toast(`Ticked ${res.ticked}${res.updated ? ` (${res.updated} amounts updated)` : ''} · added ${res.added}`);
     };
   });
@@ -619,6 +622,95 @@ function haSetup() {
       const r = await api('/api/solar-ha', { method: 'PUT', body: JSON.stringify({ url: val('url'), token: val('token'), generated: val('generated'), exported: val('exported'), consumption: val('consumption'), import_cost: val('import_cost'), export_value: val('export_value') }) }); const j = await r.json();
       if (!r.ok) return toast(j.error || 'Failed');
       closeSheet(); toast(`Connected — ${j.months} months synced${j.region ? `, region ${j.region}` : ''}`); await refreshFromServer();
+    };
+  });
+}
+
+// ---- current account
+function currentCard() {
+  const A = Core.currentAccount(D);
+  if (!A) return `<div class="card acct-cur" style="margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>Current account</b><div class="sub">Enter your balance once — ticking bills off keeps it up to date, and you’ll see what’s left before payday.</div></div><button class="btn primary" data-act="cur-setup">Set up</button></div>`;
+  const p = { name: A.name, logo: A.logo, color: '#1f4e79' }, lowWarn = A.lowest.balance < -A.overdraft ? 'neg' : A.lowest.balance < 100 ? 'warn' : '';
+  return `<div class="card acct-cur" data-act="cur-open" style="margin-top:14px;cursor:pointer">
+    <div class="top" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${logo(p, 'lg')}<div style="flex:1;min-width:150px"><b>${esc(A.name)}</b><div class="sub">checked ${fmtDate(A.checked.date, false)} · ${A.since.moves.length} change${A.since.moves.length === 1 ? '' : 's'} since</div></div>
+      <div class="cur-fig"><div class="label">Now</div><div class="value num ${A.balance < 0 ? 'neg' : ''}">${money(A.balance, { pence: true })}</div></div>
+      ${A.payday ? `<div class="cur-fig"><div class="label">Before payday</div><div class="value num ${A.before_payday.balance < 0 ? 'neg' : ''}">${money(A.before_payday.balance, { pence: true })}</div><div class="hint">${A.before_payday.count} bill${A.before_payday.count === 1 ? '' : 's'} · ${money(A.before_payday.bills)}</div></div>
+      <div class="cur-fig"><div class="label">After payday ${fmtDate(A.payday, false)}</div><div class="value num">${money(A.after_payday, { pence: true })}</div></div>` : ''}
+    </div>
+    ${lowWarn ? `<div class="${lowWarn === 'neg' ? 'neg' : 'sub'}" style="margin-top:8px">Lowest point: <b>${money(A.lowest.balance, { pence: true })}</b> on ${fmtDate(A.lowest.date, false)}</div>` : ''}
+  </div>`;
+}
+function currentSheet() {
+  const A = Core.currentAccount(D); if (!A) return currentSetup();
+  const row = (m) => `<div class="mini-row"><span>${fmtDate(m.date, false)} · ${esc(m.name)}${m.overdue ? ' <span class="badge est">due</span>' : ''}${m.manual ? ` <button type="button" class="btn sm ghost danger" data-mdel="${esc(m.id)}" title="Remove">✕</button>` : ''}</span><b class="num ${m.amount >= 0 ? 'pos' : ''}">${m.amount >= 0 ? '+' : '−'}${money(Math.abs(m.amount), { pence: true })}</b><span></span></div>`;
+  openSheet(`<h3>${esc(A.name)}</h3>
+    <div class="grid sheet-stats" style="margin-bottom:12px">
+      <div class="card stat"><div class="label">Now</div><div class="value num">${money(A.balance, { pence: true })}</div></div>
+      <div class="card stat"><div class="label">Before payday</div><div class="value num">${money(A.before_payday.balance, { pence: true })}</div></div>
+      <div class="card stat"><div class="label">Lowest</div><div class="value num ${A.lowest.balance < 0 ? 'neg' : ''}">${money(A.lowest.balance, { pence: true })}</div><div class="hint">${fmtDate(A.lowest.date, false)}</div></div>
+    </div>
+    <div class="field"><label>Since you checked it (${fmtDate(A.checked.date, false)}: ${money(A.checked.balance, { pence: true })})</label><div id="cur-moves">${A.since.moves.map(row).join('') || '<p class="sub">Nothing yet.</p>'}</div></div>
+    <div class="field"><label>Still to come${A.payday ? ' up to payday' : ''}</label>${A.upcoming.map(row).join('') || '<p class="sub">Nothing due.</p>'}</div>
+    ${A.history.length ? `<div class="field"><label>Past checks — spending that wasn’t in the plan</label>${[...A.history].reverse().slice(0, 6).map(h => `<div class="mini-row"><span>${fmtDate(h.date, false)}${h.note ? ` · ${esc(h.note)}` : ''}</span><b class="num ${h.diff >= 0 ? 'pos' : 'neg'}">${h.diff >= 0 ? '+' : '−'}${money(Math.abs(h.diff), { pence: true })}</b><span></span></div>`).join('')}</div>` : ''}
+    <div class="sheet-actions"><button class="btn ghost" data-s="settings">Settings</button><button class="btn" data-s="move">＋ Spending / money in</button><button class="btn primary" data-s="bal">Set actual balance</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const md = e.target.closest('[data-mdel]'); if (md) { D.current.moves = (D.current.moves || []).filter(m => m.id !== md.dataset.mdel); commit(); return currentSheet(); }
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'bal') return currentBalance();
+      if (s === 'move') return currentMove();
+      if (s === 'settings') return currentSetup(true);
+    };
+  });
+}
+function currentSetup(edit) {
+  const C0 = D.current || { name: 'Nationwide FlexDirect', logo: 'nationwide.co.uk' };
+  openSheet(`<h3>${edit ? 'Current account settings' : 'Set up your current account'}</h3>
+    <div class="frow">${F('Name', `<input name="name" value="${esc(C0.name || '')}">`)}${F('Logo', `<input name="logo" value="${esc(C0.logo || '')}" placeholder="e.g. nationwide.co.uk">`)}</div>
+    <div class="frow">${edit ? '' : F('Balance now (£)', `<input name="bal" type="number" step="0.01" inputmode="decimal">`)}${F('Overdraft limit (£)', `<input name="od" type="number" step="1" value="${esc(C0.overdraft ?? '')}" placeholder="0">`, 'Used to warn you if a bill would take you past it')}</div>
+    <p class="sub">Bills are paid from this account unless you set a payee to “Another card or account” (edit the payee).</p>
+    <div class="sheet-actions">${edit ? '<button class="btn danger" data-s="del">Remove</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">${edit ? 'Save' : 'Next'}</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      if (s === 'del') { if (confirm('Stop tracking the current account?')) { delete D.current; closeSheet(); commit(); } return; }
+      if (!edit && val('bal') === '') return toast('Enter the balance');
+      const bal = +val('bal');
+      D.current ||= {}; D.current.name = val('name').trim() || 'Current account'; D.current.logo = cleanLogo(val('logo')); D.current.overdraft = val('od') === '' ? null : +val('od');
+      if (edit) { closeSheet(); commit(); return; }
+      currentBalance(bal);
+    };
+  });
+}
+// Ask which recent unticked bills have already gone out, so they aren't taken off twice
+function currentBalance(prefill) {
+  const t = today(), recent = keys().flatMap(k => D.periods[k].items.map(i => ({ ...i, k }))).filter(i => !i.paid && i.kind === 'out' && i.date <= t && i.date >= addDays(t, -40) && Core.fromCurrent(D, i)).sort((x, y) => y.date.localeCompare(x.date));
+  openSheet(`<h3>Actual balance</h3>
+    <div class="frow">${F('Balance (£)', `<input name="bal" type="number" step="0.01" inputmode="decimal" value="${prefill ?? ''}">`)}${F('Note', `<input name="note" placeholder="optional">`)}</div>
+    ${recent.length ? `<div class="field"><label>Have these already gone out?</label><p class="sub" style="margin:0 0 6px">Tick any that are already in that balance — they’ll be marked paid.</p>${recent.map(i => `<label class="srow"><input type="checkbox" data-gone="${esc(i.id)}" checked><span><b>${esc(i.label || payee(i.payee).name)}</b> <small class="sub">due ${fmtDate(i.date, false)}</small></span><b class="num">${money(i.amount, { pence: true })}</b></label>`).join('')}</div>` : ''}
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      if (val('bal') === '') return toast('Enter the balance');
+      const gone = $$('[data-gone]', el).filter(x => x.checked).map(x => x.dataset.gone);
+      const r = Core.setCurrentBalance(D, +val('bal'), { alreadyPaid: gone, note: val('note').trim() });
+      closeSheet(); commit();
+      toast(r.difference == null ? 'Balance saved' : Math.abs(r.difference) < 0.01 ? 'Spot on — matches the plan' : `${r.difference < 0 ? money(-r.difference, { pence: true }) + ' more spent' : money(r.difference, { pence: true }) + ' more'} than the plan expected`);
+    };
+  });
+}
+function currentMove() {
+  openSheet(`<h3>Spending or money in</h3>
+    <p class="sub" style="margin-top:-8px">For things that aren’t in the plan. Use a minus amount for spending, e.g. −40.</p>
+    <div class="frow">${F('Amount (£)', `<input name="amt" type="number" step="0.01" inputmode="decimal" placeholder="-40">`)}${F('Date', `<input name="date" type="date" value="${today()}">`)}</div>
+    <div class="frow">${F('What for', `<input name="note" placeholder="e.g. Tesco">`)}<div></div></div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Add</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return currentSheet();
+      if (!+val('amt')) return toast('Enter the amount');
+      (D.current.moves ||= []).push({ id: uid(), date: val('date') || today(), amount: Math.round(+val('amt') * 100) / 100, note: val('note').trim() });
+      commit(); currentSheet();
     };
   });
 }
@@ -1011,7 +1103,8 @@ const payeeOptions = (sel, kind) => {
 const catOptions = (sel) => Object.keys(CATS).map(c => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
 const payeeFields = (p) => `
   <div class="frow">${F('Name', `<input name="pname" value="${esc(p.name)}">`)}${F('Category', `<select name="pcat">${catOptions(p.category)}</select>`)}</div>
-  ${F('Logo', `<div style="display:flex;gap:10px;align-items:center"><span id="logo-prev">${logo(p)}</span><input name="plogo" value="${esc(p.logo || '')}" placeholder="e.g. octopus.energy"></div>`, 'Company website (e.g. octopus.energy, bt.com) or a direct https:// image link')}`;
+  ${F('Logo', `<div style="display:flex;gap:10px;align-items:center"><span id="logo-prev">${logo(p)}</span><input name="plogo" value="${esc(p.logo || '')}" placeholder="e.g. octopus.energy"></div>`, 'Company website (e.g. octopus.energy, bt.com) or a direct https:// image link')}
+  ${D.current ? F('Paid from', `<select name="pfrom"><option value="current" ${(p.from || 'current') === 'current' ? 'selected' : ''}>${esc(D.current.name || 'Current account')}</option><option value="other" ${p.from === 'other' ? 'selected' : ''}>Another card or account</option></select>`, 'Only payments from the current account change its balance') : ''}`;
 function mountPayeeLive(el, getBase) {
   const upd = () => { $('#logo-prev', el).innerHTML = logo({ ...getBase(), name: val('pname') || '?', category: val('pcat'), logo: cleanLogo(val('plogo')) }); };
   let t; ['pname', 'pcat', 'plogo'].forEach(n => el.querySelector(`[name="${n}"]`)?.addEventListener('input', () => { clearTimeout(t); t = setTimeout(upd, 400); }));
@@ -1024,6 +1117,7 @@ function cleanLogo(raw) {
 function savePayeeFields(code) {
   const p = D.payees[code] || (D.payees[code] = {});
   p.name = val('pname').trim() || code; p.category = val('pcat'); p.logo = cleanLogo(val('plogo'));
+  const f = document.querySelector('#sheet [name=pfrom]'); if (f) { if (f.value === 'other') p.from = 'other'; else delete p.from; }
 }
 function resolvePayee(selName, kind) {
   let code = val(selName);
@@ -1364,6 +1458,8 @@ document.addEventListener('click', async (e) => {
     case 'add-debt': editDebt(); break;
     case 'sv-edit': editAccount(el.dataset.id); break;
     case 'whatif': whatIf(el.dataset.id); break;
+    case 'cur-setup': currentSetup(); break;
+    case 'cur-open': currentSheet(); break;
     case 'mark-bonus': case 'unmark-bonus': { const s = (D.payslips || []).find(x => x.id === el.dataset.id); if (!s) break; const r = Core.payBreakdown(D).months.find(m => m.id === s.id); if (a === 'mark-bonus') s.bonus = Math.round(((+s.bonus || 0) + r.extra) * 100) / 100; else s.bonus = null; commit(); break; }
     case 'solar-edit': solarEdit(); break;
     case 'solar-month': solarMonth(); break;

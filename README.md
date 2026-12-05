@@ -74,6 +74,16 @@ On first start after updating, the server reads the employer pension line from p
 
 Settings → **Trading 212** → Connect. Each Trading 212 account (Stocks ISA, Invest) needs its own key, and you can connect as many as you like. In the Trading 212 app, switch to the account, go to *Settings → API (Beta)* and generate a key with read-only permissions (account data, portfolio, history). Every 6 hours the server updates the account's value, fund split, deposits and withdrawals (these count toward the ISA allowance; transfers in from another ISA don't) and dividends. The key is stored in `/data/t212.json` on the server, not in your budget data or exports. Trading 212's API doesn't cover SIPP or Cash ISA accounts yet.
 
+## Current account
+
+Overview → **Current account → Set up**: enter today's balance and tick any recent bills that have already gone out.
+
+- From then on, ticking bills off (and pay coming in) moves the balance. You also see what's left before payday and the lowest point before then.
+- Spending that isn't in the plan can be added with **Spending / money in**.
+- Whenever you check your real balance, use **Set actual balance**. The difference from what the planner expected is logged under *Past checks*, which usually shows your day-to-day spending.
+- Payees paid from another card can be set to *Paid from: another card or account*, so they don't move the balance.
+- Importing a statement that has a Balance column offers to set the balance from it.
+
 ## Bank statement import
 
 Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an OFX file. Each transaction is matched to a planned bill by name, amount and date. You then review the matches:

@@ -119,3 +119,27 @@ test('standard tariff per month is the day-weighted fetched rate', () => {
   const D = { solar: { cost: 10000, ...S, entries: [{ month: '2026-11', generated: 154.6, exported: 113.2, consumption: 606, import_cost: 54.34, export_value: 13.58 }] } };
   assert.strictEqual(C.solarSummary(D).months[0].without_system, 168.83);
 });
+
+test('current account: ticking bills moves the balance; setting the real balance logs the difference', () => {
+  const D = { settings: { payday: 23 }, debts: [], payees: { SALARY: { name: 'Salary', category: 'Income' }, ENERGY: { name: 'Octopus', category: 'Utilities' }, AMZ: { name: 'Amazon', category: 'Subscriptions', from: 'other' } },
+    periods: {
+      '2026-11': { payday: '2026-11-23', items: [{ id: 's1', date: '2026-11-23', payee: 'SALARY', amount: 3000, kind: 'in', paid: true }, { id: 'e1', date: '2026-12-01', payee: 'ENERGY', amount: 90, kind: 'out', paid: false }, { id: 'a1', date: '2026-12-10', payee: 'AMZ', amount: 9, kind: 'out', paid: false }, { id: 'x1', date: '2026-12-15', payee: 'ENERGY', amount: 50, kind: 'out', paid: false }] },
+      '2026-12': { payday: '2026-12-18', items: [{ id: 's2', date: '2026-12-18', payee: 'SALARY', amount: 3100, kind: 'in', paid: false }] },
+    } };
+  C.setCurrentBalance(D, 1265, { date: '2026-12-05', alreadyPaid: ['e1'] });
+  let A = C.currentAccount(D, '2026-12-05');
+  assert.strictEqual(A.balance, 1265); // the energy bill was already in the balance
+  assert.strictEqual(A.before_payday.balance, 1215); // x1 still to go; Amazon is paid from another card
+  assert.strictEqual(A.after_payday, 4315);
+  D.periods['2026-11'].items.find(i => i.id === 'x1').paid = true;
+  D.current.moves.push({ id: 'm', date: '2026-12-06', amount: -40, note: 'Tesco' });
+  A = C.currentAccount(D, '2026-12-06');
+  assert.strictEqual(A.balance, 1175);
+  const r = C.setCurrentBalance(D, 1150, { date: '2026-12-07' });
+  assert.strictEqual(r.difference, -25); assert.strictEqual(C.currentAccount(D, '2026-12-07').balance, 1150);
+});
+
+test('statement closing balance', () => {
+  const s = C.parseStatement(`"Date","Transaction type","Description","Paid out","Paid in","Balance"\n"05 Dec 2026","Direct debit","OCTOPUS","£92.40","","£1,265.00"\n"04 Dec 2026","Visa","TESCO","£10.00","","£1,357.40"`);
+  assert.deepStrictEqual(s.closing, { date: '2026-12-05', balance: 1265 });
+});

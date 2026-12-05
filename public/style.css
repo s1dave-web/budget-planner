@@ -348,3 +348,14 @@ body.locked main::before { display: none; }
 .mini { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; margin-left: 6px; }
 .mini input { vertical-align: -2px; accent-color: var(--accent); }
 .mini-sel { font-size: 13px; padding: 3px 6px; margin-top: 5px; max-width: 46%; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); color: var(--ink); }
+
+/* ---- current account card */
+.acct-cur .cur-fig { min-width: 110px; }
+.acct-cur .cur-fig .label { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); }
+.acct-cur .cur-fig .value { font: 600 22px var(--serif); }
+.acct-cur .cur-fig .hint { font-size: 12px; color: var(--ink-2); }
+@media (max-width: 640px) { .acct-cur .cur-fig { min-width: 45%; } }
+.sheet-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sheet-stats .card { padding: 12px; }
+.sheet-stats .value { font-size: 22px !important; }
+@media (max-width: 560px) { .sheet-stats { gap: 6px; } .sheet-stats .card { padding: 9px; } .sheet-stats .value { font-size: 16px !important; } .sheet-stats .label { font-size: 10px; } }
