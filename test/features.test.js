@@ -143,3 +143,21 @@ test('statement closing balance', () => {
   const s = C.parseStatement(`"Date","Transaction type","Description","Paid out","Paid in","Balance"\n"05 Dec 2026","Direct debit","OCTOPUS","£92.40","","£1,265.00"\n"04 Dec 2026","Visa","TESCO","£10.00","","£1,357.40"`);
   assert.deepStrictEqual(s.closing, { date: '2026-12-05', balance: 1265 });
 });
+
+test('contracts: end from start + months, reminder window and status', () => {
+  const D = { payees: { IDMOBILE: { name: 'iD Mobile', logo: 'idmobile.co.uk' } }, debts: [{ id: 'm', name: 'Mortgage' }], contracts: [
+    { id: 'a', payee: 'IDMOBILE', kind: 'phone', start: '2026-12-18', months: 24 },
+    { id: 'b', debt: 'm', kind: 'mortgage', name: 'Tracker', start: '2027-02-01', months: 24 },
+  ] };
+  const L = C.contractList(D, '2028-11-20');
+  const a = L.find(c => c.id === 'a'), b = L.find(c => c.id === 'b');
+  assert.strictEqual(a.end, '2028-12-17'); assert.strictEqual(a.remind_on, '2028-11-17'); assert.strictEqual(a.status, 'shop-around'); assert.strictEqual(a.name, 'iD Mobile');
+  assert.strictEqual(b.end, '2029-01-31'); assert.strictEqual(b.remind_on, '2028-11-02'); assert.strictEqual(b.remind_days, 90);
+  assert.strictEqual(C.contractList(D, '2029-02-05').find(c => c.id === 'b').status, 'ended');
+});
+
+test('yearly bills in a pay period', () => {
+  const D = { recurring: [{ payee: 'MOT', freq: 'annual', months: [1] }, { payee: 'NET', freq: 'monthly' }], payees: { MOT: { name: 'MOT' }, NET: { name: 'Netflix' } },
+    periods: { '2026-12': { items: [{ id: '1', date: '2027-01-12', payee: 'MOT', amount: 54.85, kind: 'out' }, { id: '2', date: '2027-01-02', payee: 'NET', amount: 9, kind: 'out' }] } } };
+  assert.deepStrictEqual(C.yearlyBillsIn(D, '2026-12').map(x => x.name), ['MOT']);
+});

@@ -321,6 +321,7 @@ function vBills() {
     <div class="card stat"><div class="label">Per year, all bills</div><div class="value num">${money(yearly)}</div><div class="hint">${money(yearly / 12)} a month on average</div></div>
     <div class="card stat"><div class="label">Set aside for yearly bills</div><div class="value num">${money(sum(outR.filter(r => r.freq !== 'monthly').map(perYear)) / 12)}</div><div class="hint">per month to cover the one-offs</div></div>
   </div>
+  ${contractsPart()}
   ${section('Income', R.filter(r => r.kind === 'in'))}
   ${section('Monthly', outR.filter(r => r.freq === 'monthly').sort((a, b) => b.amount - a.amount))}
   ${section('Quarterly', outR.filter(r => r.freq === 'quarterly'))}
@@ -622,6 +623,43 @@ function haSetup() {
       const r = await api('/api/solar-ha', { method: 'PUT', body: JSON.stringify({ url: val('url'), token: val('token'), generated: val('generated'), exported: val('exported'), consumption: val('consumption'), import_cost: val('import_cost'), export_value: val('export_value') }) }); const j = await r.json();
       if (!r.ok) return toast(j.error || 'Failed');
       closeSheet(); toast(`Connected — ${j.months} months synced${j.region ? `, region ${j.region}` : ''}`); await refreshFromServer();
+    };
+  });
+}
+
+// ---- contracts
+function contractsPart() {
+  const L = Core.contractList(D);
+  const row = (c) => {
+    const p = { name: c.name, logo: c.logo, color: '#7c5cbf' };
+    const badge = c.status === 'ended' ? '<span class="badge" style="background:var(--out);color:#fff">Out of contract</span>' : c.status === 'shop-around' ? '<span class="badge est">Shop around now</span>' : '';
+    return `<div class="item" data-act="contract-edit" data-id="${esc(c.id)}">${logo(p)}<div class="meta"><div class="name">${esc(c.name)} ${badge}</div>
+      <div class="desc">${esc(c.kind_label)} · ${c.end ? `ends ${fmtDate(c.end, false)} ${c.end.slice(0, 4)}` : 'no end date'}${c.days_left != null && c.days_left >= 0 ? ` · ${c.days_left < 62 ? c.days_left + ' days' : Math.round(c.months_left) + ' months'} left` : ''}${c.remind_on && c.status === 'active' ? ` · reminder ${fmtDate(c.remind_on, false)} ${c.remind_on.slice(0, 4)}` : ''}</div>
+      ${c.pct_done != null ? `<div class="bar" style="margin-top:6px;height:6px"><i style="width:${c.pct_done}%"></i></div>` : ''}</div></div>`;
+  };
+  return `<h2>Contracts</h2>${L.length ? `<div class="list">${L.map(row).join('')}</div>` : '<p class="sub">Track phone, broadband and mortgage deals — you’ll get a reminder before each one ends.</p>'}
+    <div class="row-btns" style="margin-top:8px"><button class="btn sm" data-act="contract-edit">＋ Add contract</button></div>`;
+}
+function contractEdit(id) {
+  const c = id ? (D.contracts || []).find(x => x.id === id) : { kind: 'phone' };
+  const payees = Object.entries(D.payees).sort((x, y) => x[1].name.localeCompare(y[1].name)).map(([k, p]) => `<option value="${esc(k)}" ${c.payee === k ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const debts = D.debts.map(d => `<option value="${esc(d.id)}" ${c.debt === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
+  openSheet(`<h3>${id ? 'Edit contract' : 'New contract'}</h3>
+    <div class="frow">${F('Name', `<input name="name" value="${esc(c.name || '')}" placeholder="e.g. iD Mobile — Pixel 11 Pro">`)}${F('Kind', `<select name="kind">${Object.entries(Core.CONTRACT_KINDS).map(([k, l]) => `<option value="${k}" ${k === (c.kind || 'other') ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}</div>
+    <div class="frow">${F('Started', `<input name="start" type="date" value="${esc(c.start || '')}">`)}${F('Length (months)', `<input name="months" type="number" step="1" value="${esc(c.months ?? '')}" placeholder="e.g. 24">`)}</div>
+    <div class="frow">${F('Or: ends on', `<input name="end" type="date" value="${esc(c.end || '')}">`, 'The last day you’re tied in. Leave blank to work it out from the start and length.')}${F('Remind me (days before)', `<input name="remind_days" type="number" step="1" value="${esc(c.remind_days ?? '')}" placeholder="30 (90 for a mortgage)">`)}</div>
+    <div class="frow">${F('Bill', `<select name="payee"><option value="">—</option>${payees}</select>`, 'For the logo')}${F('Or debt', `<select name="debt"><option value="">—</option>${debts}</select>`)}</div>
+    <div class="frow">${F('Note', `<input name="note" value="${esc(c.note || '')}">`)}<div></div></div>
+    <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      if (s === 'del') { if (confirm('Delete this contract?')) { D.contracts = D.contracts.filter(x => x.id !== id); closeSheet(); commit(); } return; }
+      const n = { ...c, name: val('name').trim(), kind: val('kind'), start: val('start') || null, months: val('months') === '' ? null : +val('months'), end: val('end') || null, remind_days: val('remind_days') === '' ? null : +val('remind_days'), payee: val('payee') || null, debt: val('debt') || null, note: val('note').trim() };
+      if (!Core.contractEnd(n)) return toast('Give an end date, or a start date and length');
+      if (!n.name && !n.payee && !n.debt) return toast('Give it a name');
+      if (!id) { n.id = uid(); (D.contracts ||= []).push(n); } else Object.assign(c, n);
+      closeSheet(); commit();
     };
   });
 }
@@ -1033,7 +1071,7 @@ function vSettings() {
       <div class="head" style="margin-bottom:8px;align-items:center"><div><b style="font:600 20px var(--serif)">Reminders</b><div class="sub">Notifications on your phone for bills due, bills not yet ticked off, and payday.</div></div><div id="push-device" class="row-btns"></div></div>
       <div class="grid g2" style="gap:6px 24px">
         <div>
-          ${[['dueToday', 'Bills due today', 'with “Mark paid” and “Remind me tomorrow” buttons'], ['overdue', 'Not ticked off the day after', '“Did Octopus Energy £80 go out?”'], ['payday', 'Payday', 'and a nudge to upload your payslip'], ['weekly', 'Sunday summary', 'bills coming up in the next 7 days'], ['baseRate', 'Bank of England rate changes', 'with what it means for your tracker mortgage']].map(([k, l, h]) => `<label class="toggle" style="margin-bottom:10px"><input type="checkbox" data-notify="${k}" ${NS()[k] ? 'checked' : ''}><span><b>${l}</b><br><span class="sub">${h}</span></span></label>`).join('')}
+          ${[['dueToday', 'Bills due today', 'with “Mark paid” and “Remind me tomorrow” buttons'], ['overdue', 'Not ticked off the day after', '“Did Octopus Energy £80 go out?”'], ['payday', 'Payday', 'and a nudge to upload your payslip'], ['weekly', 'Sunday summary', 'bills coming up in the next 7 days'], ['baseRate', 'Bank of England rate changes', 'with what it means for your tracker mortgage'], ['contracts', 'Contracts ending', 'a reminder to shop around before a phone, broadband or mortgage deal ends'], ['yearly', 'Yearly bills this month', 'on payday: “MOT due this month”']].map(([k, l, h]) => `<label class="toggle" style="margin-bottom:10px"><input type="checkbox" data-notify="${k}" ${NS()[k] ? 'checked' : ''}><span><b>${l}</b><br><span class="sub">${h}</span></span></label>`).join('')}
         </div>
         <div>
           <div class="field"><label>Send reminders at</label><input type="time" data-notify="time" value="${esc(NS().time)}" style="max-width:160px"><div class="help">Once a day, UK time</div></div>
@@ -1054,7 +1092,7 @@ function vSettings() {
 }
 
 // ---------------------------------------------------------------- reminders (web push)
-const NOTIFY_DEFAULTS = { enabled: true, time: '09:00', dueToday: true, overdue: true, payday: true, weekly: true, baseRate: true };
+const NOTIFY_DEFAULTS = { enabled: true, time: '09:00', dueToday: true, overdue: true, payday: true, weekly: true, baseRate: true, contracts: true, yearly: true };
 const NS = () => ({ ...NOTIFY_DEFAULTS, ...(D.settings.notify || {}) });
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1459,6 +1497,7 @@ document.addEventListener('click', async (e) => {
     case 'sv-edit': editAccount(el.dataset.id); break;
     case 'whatif': whatIf(el.dataset.id); break;
     case 'cur-setup': currentSetup(); break;
+    case 'contract-edit': contractEdit(el.dataset.id); break;
     case 'cur-open': currentSheet(); break;
     case 'mark-bonus': case 'unmark-bonus': { const s = (D.payslips || []).find(x => x.id === el.dataset.id); if (!s) break; const r = Core.payBreakdown(D).months.find(m => m.id === s.id); if (a === 'mark-bonus') s.bonus = Math.round(((+s.bonus || 0) + r.extra) * 100) / 100; else s.bonus = null; commit(); break; }
     case 'solar-edit': solarEdit(); break;
