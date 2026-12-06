@@ -135,6 +135,10 @@ test('current account: ticking bills moves the balance; setting the real balance
   D.current.moves.push({ id: 'm', date: '2026-12-06', amount: -40, note: 'Tesco' });
   A = C.currentAccount(D, '2026-12-06');
   assert.strictEqual(A.balance, 1175);
+  D.current.moves.push({ id: 'f', date: '2026-12-10', amount: -32.99, note: 'iD Mobile' });
+  assert.strictEqual(C.currentAccount(D, '2026-12-06').balance, 1175); // future-dated: not yet
+  assert.strictEqual(C.currentAccount(D, '2026-12-06').before_payday.balance, 1175 - 32.99);
+  D.current.moves = D.current.moves.filter(m => m.id !== 'f');
   const r = C.setCurrentBalance(D, 1150, { date: '2026-12-07' });
   assert.strictEqual(r.difference, -25); assert.strictEqual(C.currentAccount(D, '2026-12-07').balance, 1150);
 });
