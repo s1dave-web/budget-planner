@@ -211,6 +211,7 @@ function vOverview() {
     <div class="card stat"><div class="label">Money out</div><div class="value num">${money(out)}</div><div class="hint">${money(paid)} paid so far · ${out ? Math.round(paid / out * 100) : 0}%</div></div>
   </div>
   ${currentCard()}
+  ${planCard()}
   <div class="card" style="margin-top:14px">
     <div class="head" style="margin-bottom:8px"><b>Month by month</b><div class="legend"><span><i style="background:var(--in)"></i>In</span><span><i style="background:var(--out)"></i>Out</span></div></div>
     ${barChart(T)}
@@ -664,6 +665,39 @@ function contractEdit(id) {
   });
 }
 
+// ---- payday plan
+function planCard() {
+  const P = Core.paydayPlan(D); if (P.needs) return '';
+  const done = D.settings.plan?.last_done && D.settings.plan.last_done >= P.payday;
+  const icon = { invest: '💳', cash_isa: '🛟', stocks_isa: '📈' };
+  return `<div class="card plan" style="margin-top:14px">
+    <div class="head" style="margin-bottom:6px;align-items:baseline"><b class="note-hand" style="font-size:22px">Payday plan · ${fmtDate(P.payday)}</b><div class="row-btns"><button class="btn sm ghost" data-act="plan-refresh" title="Fetch the latest Trading 212 balances">↻</button><button class="btn sm ghost" data-act="plan-settings">Settings</button></div></div>
+    <div class="sub">After payday and every bill up to ${fmtDate(Core.addDays(P.period_ends, 1), false)}, ${esc(P.current.name)} is lowest at <b>${money(P.current.lowest_before_next_payday, { pence: true })}</b>${P.current.lowest_on ? ` (${fmtDate(P.current.lowest_on, false)})` : ''}. Keeping ${money(P.current.keep)} there leaves <b>${money(P.current.spare, { pence: true })}</b> to move.</div>
+    ${P.moves.length ? `<div class="list" style="margin-top:10px">${P.moves.map(m => `<div class="item"><span style="font-size:22px;width:42px;text-align:center">${icon[m.to] || '→'}</span><div class="meta"><div class="name">${esc(m.name)}</div><div class="desc">${m.to === 'invest' ? `tops it back up to ${money(P.invest.keep)} (now ${money(P.invest.value, { pence: true })}${P.invest.synced ? `, synced ${ago(P.invest.synced)}` : ''})` : m.to === 'cash_isa' ? `emergency fund ${money(P.emergency.cash_isa)} of ${money(P.emergency.target)} (${P.emergency.months} months of bills)` : `long-term — ISA allowance left ${money(P.isa.left)}`}</div></div><div class="amt num">${money(m.amount, { pence: true })}</div></div>`).join('')}</div>
+      <div class="row-btns" style="margin-top:10px">${done ? '<span class="badge ok">Done for this payday</span>' : `<button class="btn primary sm" data-act="plan-done">Done — I’ve moved it</button>`}</div>`
+      : `<p class="sub" style="margin:10px 0 0">${P.current.spare ? '' : `Nothing spare this time — the lowest point is ${money(P.current.keep - P.current.lowest_before_next_payday, { pence: true })} under your ${money(P.current.keep)} buffer.`}</p>`}
+    ${P.invest && P.invest.short_by > 0 ? `<p class="neg" style="margin:8px 0 0">${esc(P.invest.name)} would still be ${money(P.invest.short_by, { pence: true })} short of ${money(P.invest.keep)}.</p>` : ''}
+  </div>`;
+}
+function planSettings() {
+  const S = { ...Core.PLAN_DEFAULTS, ...(D.settings.plan || {}) }, accs = D.savings?.accounts || [];
+  const opt = (sel, f) => accs.filter(f).map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+  openSheet(`<h3>Payday plan</h3>
+    <div class="frow">${F('Keep in the current account (£)', `<input name="keep_current" type="number" step="50" value="${esc(S.keep_current)}">`, 'Never planned below this before the next payday')}${F('Keep in the spending account (£)', `<input name="keep_invest" type="number" step="50" value="${esc(S.keep_invest)}">`)}</div>
+    <div class="frow">${F('Spending account', `<select name="invest_account"><option value="">Automatic</option>${opt(S.invest_account, a => !Core.isPension(a))}</select>`)}${F('Emergency fund (months of bills)', `<input name="emergency_months" type="number" step="1" value="${esc(S.emergency_months)}">`, 'The Cash ISA is topped up to this first, then the rest goes to the Stocks ISA')}</div>
+    <div class="frow">${F('Cash ISA', `<select name="cash_isa"><option value="">Automatic</option>${opt(S.cash_isa, a => a.type === 'cash_isa')}</select>`)}${F('Stocks ISA', `<select name="stocks_isa"><option value="">Automatic</option>${opt(S.stocks_isa, a => a.type === 'stocks_isa')}</select>`)}</div>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
+      if (s === 'cancel') return closeSheet();
+      const P = (D.settings.plan ||= {});
+      for (const k of ['keep_current', 'keep_invest', 'emergency_months']) P[k] = +val(k) || 0;
+      for (const k of ['invest_account', 'cash_isa', 'stocks_isa']) P[k] = val(k) || null;
+      closeSheet(); commit();
+    };
+  });
+}
+
 // ---- current account
 function currentCard() {
   const A = Core.currentAccount(D);
@@ -1071,7 +1105,7 @@ function vSettings() {
       <div class="head" style="margin-bottom:8px;align-items:center"><div><b style="font:600 20px var(--serif)">Reminders</b><div class="sub">Notifications on your phone for bills due, bills not yet ticked off, and payday.</div></div><div id="push-device" class="row-btns"></div></div>
       <div class="grid g2" style="gap:6px 24px">
         <div>
-          ${[['dueToday', 'Bills due today', 'with “Mark paid” and “Remind me tomorrow” buttons'], ['overdue', 'Not ticked off the day after', '“Did Octopus Energy £80 go out?”'], ['payday', 'Payday', 'and a nudge to upload your payslip'], ['weekly', 'Sunday summary', 'bills coming up in the next 7 days'], ['baseRate', 'Bank of England rate changes', 'with what it means for your tracker mortgage'], ['contracts', 'Contracts ending', 'a reminder to shop around before a phone, broadband or mortgage deal ends'], ['yearly', 'Yearly bills this month', 'on payday: “MOT due this month”']].map(([k, l, h]) => `<label class="toggle" style="margin-bottom:10px"><input type="checkbox" data-notify="${k}" ${NS()[k] ? 'checked' : ''}><span><b>${l}</b><br><span class="sub">${h}</span></span></label>`).join('')}
+          ${[['dueToday', 'Bills due today', 'with “Mark paid” and “Remind me tomorrow” buttons'], ['overdue', 'Not ticked off the day after', '“Did Octopus Energy £80 go out?”'], ['payday', 'Payday', 'and a nudge to upload your payslip'], ['weekly', 'Sunday summary', 'bills coming up in the next 7 days'], ['baseRate', 'Bank of England rate changes', 'with what it means for your tracker mortgage'], ['contracts', 'Contracts ending', 'a reminder to shop around before a phone, broadband or mortgage deal ends'], ['yearly', 'Yearly bills this month', 'on payday: “MOT due this month”'], ['plan', 'Payday plan', 'how much to move to your spending account and ISAs']].map(([k, l, h]) => `<label class="toggle" style="margin-bottom:10px"><input type="checkbox" data-notify="${k}" ${NS()[k] ? 'checked' : ''}><span><b>${l}</b><br><span class="sub">${h}</span></span></label>`).join('')}
         </div>
         <div>
           <div class="field"><label>Send reminders at</label><input type="time" data-notify="time" value="${esc(NS().time)}" style="max-width:160px"><div class="help">Once a day, UK time</div></div>
@@ -1092,7 +1126,7 @@ function vSettings() {
 }
 
 // ---------------------------------------------------------------- reminders (web push)
-const NOTIFY_DEFAULTS = { enabled: true, time: '09:00', dueToday: true, overdue: true, payday: true, weekly: true, baseRate: true, contracts: true, yearly: true };
+const NOTIFY_DEFAULTS = { enabled: true, time: '09:00', dueToday: true, overdue: true, payday: true, weekly: true, baseRate: true, contracts: true, yearly: true, plan: true };
 const NS = () => ({ ...NOTIFY_DEFAULTS, ...(D.settings.notify || {}) });
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1507,6 +1541,9 @@ document.addEventListener('click', async (e) => {
     case 'whatif': whatIf(el.dataset.id); break;
     case 'cur-setup': currentSetup(); break;
     case 'contract-edit': contractEdit(el.dataset.id); break;
+    case 'plan-settings': planSettings(); break;
+    case 'plan-refresh': { toast('Fetching Trading 212 balances…'); const r = await api('/api/t212/sync', { method: 'POST' }); if (!r.ok) toast((await r.json()).error || 'Trading 212 isn’t connected'); await refreshFromServer(); break; }
+    case 'plan-done': { const P = Core.paydayPlan(D); if (!P.moves?.length) break; if (!confirm(`Record these moves?\n\n${P.moves.map(m => `${m.name}: ${money(m.amount, { pence: true })}`).join('\n')}`)) break; Core.recordPlan(D, P.moves); commit(); toast('Recorded'); break; }
     case 'cur-open': currentSheet(); break;
     case 'mark-bonus': case 'unmark-bonus': { const s = (D.payslips || []).find(x => x.id === el.dataset.id); if (!s) break; const r = Core.payBreakdown(D).months.find(m => m.id === s.id); if (a === 'mark-bonus') s.bonus = Math.round(((+s.bonus || 0) + r.extra) * 100) / 100; else s.bonus = null; commit(); break; }
     case 'solar-edit': solarEdit(); break;

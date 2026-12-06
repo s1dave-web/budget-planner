@@ -174,3 +174,26 @@ test('recurring bill price changes: today\'s price and new months use the right 
   const D = { settings: { payday: 23 }, recurring: [r], periods: { '2027-03': { payday: '2027-03-23', items: [] } }, payees: {} };
   assert.strictEqual(C.recurringFor(D, '2027-03')[0].amount, 34.79); // 18 April falls in the March period
 });
+
+test('payday plan: keep £1,200 in the current account and the spending account, the rest to ISAs', () => {
+  const D = { settings: { payday: 21 }, debts: [], payees: { SALARY: { name: 'Salary', category: 'Income' }, BILL: { name: 'Bills', category: 'Housing' } },
+    recurring: [], periods: {
+      '2026-12': { payday: '2026-12-21', items: [{ id: 's', date: '2026-12-21', payee: 'SALARY', amount: 3300, kind: 'in' }, { id: 'b1', date: '2026-12-23', payee: 'BILL', amount: 1500, kind: 'out' }, { id: 'b2', date: '2027-01-10', payee: 'BILL', amount: 300, kind: 'out' }] },
+      '2027-01': { payday: '2027-01-22', items: [{ id: 's2', date: '2027-01-22', payee: 'SALARY', amount: 3300, kind: 'in' }] },
+    },
+    savings: { accounts: [
+      { id: 'inv', name: 'T212 Invest', type: 'invest', balances: [{ date: '2026-12-01', value: 900 }] },
+      { id: 'c', name: 'Cash ISA', type: 'cash_isa', balances: [{ date: '2026-12-01', value: 5000 }] },
+      { id: 'st', name: 'Stocks ISA', type: 'stocks_isa', balances: [{ date: '2026-12-01', value: 10000 }] },
+    ] } };
+  C.setCurrentBalance(D, 1265, { date: '2026-12-06' });
+  const P = C.paydayPlan(D, '2026-12-06');
+  assert.strictEqual(P.payday, '2026-12-21');
+  assert.strictEqual(P.current.lowest_before_next_payday, 1265 + 3300 - 1800);
+  assert.strictEqual(P.current.spare, 2765 - 1200);
+  assert.strictEqual(P.invest.top_up, 300);
+  // emergency target 6 × £1,800 = £10,800; cash ISA has £5,000, so the rest goes to cash first
+  assert.deepStrictEqual(P.moves.map(m => [m.to, m.amount]), [['invest', 300], ['cash_isa', 1265]]);
+  C.recordPlan(D, P.moves, '2026-12-21');
+  assert.strictEqual(C.currentAccount(D, '2026-12-21').balance, 1265 - 1565);
+});

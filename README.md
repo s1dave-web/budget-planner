@@ -84,6 +84,17 @@ Overview → **Current account → Set up**: enter today's balance and tick any 
 - Payees paid from another card can be set to *Paid from: another card or account*, so they don't move the balance.
 - Importing a statement that has a Balance column offers to set the balance from it.
 
+## Payday plan
+
+The Overview page shows how much to move on each payday:
+
+- **Current account:** it works out the lowest point between payday and the next payday, after every bill and your pay, and keeps £1,200 there.
+- **Spending account:** it tops the Trading 212 Invest account back up to £1,200, using the latest synced balance (↻ fetches it now).
+- **Cash ISA:** what's left goes here until the emergency fund (6 months of bills) is full.
+- **Stocks ISA:** the rest goes here, within the ISA allowance.
+
+**Done** records the moves. On payday you get a notification. All the amounts are changeable under the plan's Settings.
+
 ## Bank statement import
 
 Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an OFX file. Each transaction is matched to a planned bill by name, amount and date. You then review the matches:
