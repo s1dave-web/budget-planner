@@ -84,7 +84,7 @@ function recurringFor(k) {
   const start = periodStart(k), end = periodEnd(k), out = [];
   const [, pm] = keyParts(k);
   for (const r of D.recurring) {
-    const push = (date) => out.push({ id: uid(), date, payee: r.payee, amount: +r.amount, kind: r.kind || 'out', paid: false, note: '' });
+    const push = (date) => out.push({ id: uid(), date, payee: r.payee, amount: Core.recurringAmount(r, date), kind: r.kind || 'out', paid: false, note: '' });
     if (r.day === 'payday') { if (r.freq === 'monthly' || (r.months || []).includes(pm)) push(start); continue; }
     for (const kk of [k, nextKey(k)]) {
       const [y, m] = keyParts(kk);
@@ -305,12 +305,12 @@ function schedule(r) {
   const ms = (r.months || []).map(m => MONTHS[m - 1]).join(', ');
   return `${r.freq === 'quarterly' ? 'Quarterly' : 'Yearly'} · ${ms || '—'} · ${day}`;
 }
-const perYear = (r) => +r.amount * (r.freq === 'monthly' ? 12 : (r.months || []).length);
+const perYear = (r) => Core.recurringAmount(r) * (r.freq === 'monthly' ? 12 : (r.months || []).length);
 function vBills() {
   const R = D.recurring, outR = R.filter(r => (r.kind || 'out') === 'out');
-  const monthly = sum(outR.filter(r => r.freq === 'monthly').map(r => r.amount));
+  const monthly = sum(outR.filter(r => r.freq === 'monthly').map(r => Core.recurringAmount(r)));
   const yearly = sum(outR.map(perYear)), incYear = sum(R.filter(r => r.kind === 'in').map(perYear));
-  const row = (r) => { const p = payee(r.payee); return `<div class="item" data-act="edit-rec" data-id="${r.id}">${logo(p)}<div class="meta"><div class="name">${esc(p.name)}</div><div class="desc">${esc(schedule(r))}</div></div><div style="text-align:right"><div class="amt num ${r.kind === 'in' ? 'pos' : ''}">${money(r.amount)}</div><div class="desc num">${money(perYear(r))}/yr</div></div></div>`; };
+  const row = (r) => { const p = payee(r.payee); return `<div class="item" data-act="edit-rec" data-id="${r.id}">${logo(p)}<div class="meta"><div class="name">${esc(p.name)}</div><div class="desc">${esc(schedule(r))}${(() => { const nx = (r.prices || []).find(s => s.from > today()); return nx ? ` · ${money(+nx.amount)} from ${fmtDate(nx.from, false)} ${nx.from.slice(0, 4)}` : ''; })()}</div></div><div style="text-align:right"><div class="amt num ${r.kind === 'in' ? 'pos' : ''}">${money(Core.recurringAmount(r))}</div><div class="desc num">${money(perYear(r))}/yr</div></div></div>`; };
   const section = (title, list) => list.length ? `<h2>${title}</h2><div class="list">${list.map(row).join('')}</div>` : '';
   const used = new Set([...R.map(r => r.payee), ...D.debts.map(d => d.payee)]);
   const others = Object.entries(D.payees).filter(([c]) => !used.has(c));
@@ -1206,26 +1206,35 @@ function editRecurring(id) {
     ${payeeFields(py)}
     <div class="frow">${F('Amount (£)', `<input name="amount" type="number" step="0.01" inputmode="decimal" value="${esc(r.amount)}">`)}${F('Type', `<select name="kind"><option value="out" ${r.kind !== 'in' ? 'selected' : ''}>Money out</option><option value="in" ${r.kind === 'in' ? 'selected' : ''}>Money in</option></select>`)}</div>
     <div class="frow">${F('How often', `<select name="freq">${[['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['annual', 'Yearly']].map(([v, l]) => `<option value="${v}" ${r.freq === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}${F('Day', `<select name="day">${dayOpts}</select>`)}</div>
+    <div class="field"><label>Price changes <span style="text-transform:none;font-weight:500">— e.g. an April price rise. The amount above is the price before the first change.</span></label><div id="price-rows"></div><button type="button" class="btn sm" data-padd>＋ Add price change</button></div>
     <div class="field" id="mfield"><label>In which months</label><div class="months-pick">${MONTHS.map((m, i) => `<button type="button" data-m="${i + 1}" class="${months.includes(i + 1) ? 'on' : ''}">${m}</button>`).join('')}</div></div>
     ${id ? `<label class="toggle"><input type="checkbox" name="propagate"> Also update unpaid payments from ${keyLabel(currentKey(), true)} onwards</label>` : '<label class="toggle"><input type="checkbox" name="propagate" checked> Add to existing future months</label>'}
     <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`,
   (el) => {
     payeeSelectMount(el, 'payee'); mountPayeeLive(el, () => ({}));
+    let prices = (r.prices || []).map(p => ({ ...p }));
+    const readPrices = () => $$('#price-rows [data-pi]', el).forEach(row => { const p = prices[+row.dataset.pi]; p.from = row.querySelector('[data-pf=from]').value; p.amount = +row.querySelector('[data-pf=amount]').value || 0; });
+    const drawPrices = () => { $('#price-rows', el).innerHTML = prices.map((p, i) => `<div class="frow" style="grid-template-columns:1.3fr 1fr auto;gap:6px;margin-bottom:6px" data-pi="${i}"><input type="date" data-pf="from" value="${esc(p.from || '')}" title="From"><input type="number" step="0.01" data-pf="amount" value="${esc(p.amount ?? '')}" placeholder="£ new price"><button type="button" class="btn sm ghost danger" data-pdel="${i}">✕</button></div>`).join(''); };
+    drawPrices();
     const mf = $('#mfield', el), sync = () => mf.hidden = val('freq') === 'monthly';
     el.querySelector('[name=freq]').addEventListener('change', sync); sync();
     el.onclick = (e) => {
+      if (e.target.closest('[data-padd]')) { readPrices(); prices.push({ from: '', amount: '' }); return drawPrices(); }
+      const pd = e.target.closest('[data-pdel]'); if (pd) { readPrices(); prices.splice(+pd.dataset.pdel, 1); return drawPrices(); }
       const mb = e.target.closest('[data-m]');
       if (mb) { const m = +mb.dataset.m; months = months.includes(m) ? months.filter(x => x !== m) : [...months, m].sort((a, b) => a - b); mb.classList.toggle('on'); return; }
       const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
       if (a === 'cancel') return closeSheet();
       if (a === 'del') { if (confirm('Delete this recurring bill? Existing months keep their payments.')) { D.recurring = D.recurring.filter(x => x.id !== id); closeSheet(); commit(); } return; }
       const oldPayee = r.payee;
+      readPrices();
       r.payee = resolvePayee('payee', val('kind')); r.amount = +val('amount') || 0; r.kind = val('kind'); r.freq = val('freq');
+      r.prices = prices.filter(p => p.from && p.amount).sort((x, y) => x.from.localeCompare(y.from)); if (!r.prices.length) delete r.prices;
       r.day = ['payday', 'last'].includes(val('day')) ? val('day') : +val('day'); r.months = r.freq === 'monthly' ? [] : months;
       const prop = sheet.querySelector('[name=propagate]')?.checked, from = currentKey();
       if (!id) D.recurring.push(r);
       if (prop) for (const k of keys().filter(k => k >= from)) {
-        if (id) for (const it of D.periods[k].items) { if (it.payee === oldPayee && !it.paid) { it.payee = r.payee; it.amount = r.amount; } }
+        if (id) for (const it of D.periods[k].items) { if (it.payee === oldPayee && !it.paid) { it.payee = r.payee; it.amount = Core.recurringAmount(r, it.date); } }
         else { const add = recurringFor(k).filter(i => i.payee === r.payee); D.periods[k].items.push(...add); }
       }
       closeSheet(); commit();

@@ -165,3 +165,12 @@ test('yearly bills in a pay period', () => {
     periods: { '2026-12': { items: [{ id: '1', date: '2027-01-12', payee: 'MOT', amount: 54.85, kind: 'out' }, { id: '2', date: '2027-01-02', payee: 'NET', amount: 9, kind: 'out' }] } } };
   assert.deepStrictEqual(C.yearlyBillsIn(D, '2026-12').map(x => x.name), ['MOT']);
 });
+
+test('recurring bill price changes: today\'s price and new months use the right one', () => {
+  const r = { payee: 'ID', amount: 32.99, freq: 'monthly', day: 18, kind: 'out', prices: [{ from: '2027-04-01', amount: 34.79 }, { from: '2028-04-01', amount: 36.59 }] };
+  assert.strictEqual(C.recurringAmount(r, '2026-12-06'), 32.99);
+  assert.strictEqual(C.recurringAmount(r, '2027-04-18'), 34.79);
+  assert.strictEqual(C.recurringAmount(r, '2028-05-18'), 36.59);
+  const D = { settings: { payday: 23 }, recurring: [r], periods: { '2027-03': { payday: '2027-03-23', items: [] } }, payees: {} };
+  assert.strictEqual(C.recurringFor(D, '2027-03')[0].amount, 34.79); // 18 April falls in the March period
+});
