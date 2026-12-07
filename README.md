@@ -84,6 +84,14 @@ Overview → **Current account → Set up**: enter today's balance and tick any 
 - Payees paid from another card can be set to *Paid from: another card or account*, so they don't move the balance.
 - Importing a statement that has a Balance column offers to set the balance from it.
 
+## Fingerprint sign-in
+
+Settings → **Fingerprint → Add this device** registers a passkey, which uses your phone's fingerprint, face unlock or screen lock. After that, the sign-in screen has **Sign in with fingerprint**. Add each phone or computer you use.
+
+**Lock this device** asks for the fingerprint again when the app is opened after 5 minutes away (`LOCK_MINUTES`), even though you stay signed in. It's set per device. The password always works as a fallback.
+
+Passkeys are tied to the site's address, so set `PUBLIC_URL` (e.g. `https://budget.example.com`) and serve the site over HTTPS.
+
 ## Payday plan
 
 The Overview page shows how much to move on each payday:

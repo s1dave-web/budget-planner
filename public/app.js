@@ -140,7 +140,7 @@ function setSync(t, err) { syncEl.textContent = t; syncEl.classList.toggle('err'
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2600); }
 async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
-  if (r.status === 401) { showLogin(); throw new Error('auth'); }
+  if (r.status === 401) { if (!document.body.classList.contains('locked')) showLogin(); throw new Error('auth'); }
   return r;
 }
 async function load() {
@@ -179,7 +179,7 @@ function render() {
   catch (e) { console.error(e); main.innerHTML = `<div class="card taped" style="margin-top:20px"><div class="empty">Something went wrong showing this page.</div><p class="sub" style="text-align:center">${esc(e.message)} — the other pages still work. Please report this so it can be fixed.</p></div>`; }
   if (view === 'month') { const c = $('.chips'), on = $('.chip.on'); if (c && on) c.scrollLeft = on.offsetLeft - (c.clientWidth - on.offsetWidth) / 2; tabArrows(); }
   if (view === 'pay') payLive();
-  if (view === 'settings') { refreshPushUI(); fillIntegrations(); }
+  if (view === 'settings') { refreshPushUI(); fillIntegrations(); fillPasskeys(); }
 }
 function tabArrows() {
   const c = $('.chips'); if (!c) return;
@@ -1115,6 +1115,7 @@ function vSettings() {
         </div>
       </div>
     </div>
+    <div class="card"><b style="font:600 20px var(--serif)">Fingerprint</b><div id="fp-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card"><b style="font:600 20px var(--serif)">Trading 212</b><div id="t212-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card"><b style="font:600 20px var(--serif)">Home Assistant (solar)</b><div id="ha-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card">
@@ -1540,6 +1541,8 @@ document.addEventListener('click', async (e) => {
     case 'sv-edit': editAccount(el.dataset.id); break;
     case 'whatif': whatIf(el.dataset.id); break;
     case 'cur-setup': currentSetup(); break;
+    case 'fp-add': addPasskey(); break;
+    case 'fp-del': if (confirm('Remove this fingerprint sign-in?')) { await api('/api/passkey/' + encodeURIComponent(el.dataset.id), { method: 'DELETE' }); fillPasskeys(); } break;
     case 'contract-edit': contractEdit(el.dataset.id); break;
     case 'plan-settings': planSettings(); break;
     case 'plan-refresh': { toast('Fetching Trading 212 balances…'); const r = await api('/api/t212/sync', { method: 'POST' }); if (!r.ok) toast((await r.json()).error || 'Trading 212 isn’t connected'); await refreshFromServer(); break; }
@@ -1602,26 +1605,71 @@ main.addEventListener('change', async (e) => {
 function applyTheme() { const t = D?.settings?.theme || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
 
 // ---------------------------------------------------------------- login & boot
-function showLogin() {
-  $('#nav').hidden = true; document.body.classList.add('locked');
+const canPasskey = () => !!(window.PublicKeyCredential && window.SimpleWebAuthnBrowser);
+async function passkeyUnlock(lock) {
+  const o = await fetch('/api/passkey/login/options', { method: 'POST' }); const oj = await o.json();
+  if (!o.ok) throw new Error(oj.error || 'Fingerprint isn’t set up');
+  const response = await SimpleWebAuthnBrowser.startAuthentication({ optionsJSON: oj.options });
+  const v = await fetch('/api/passkey/login/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket: oj.ticket, response, lock }) });
+  if (!v.ok) throw new Error((await v.json().catch(() => ({}))).error || 'Fingerprint check failed');
+}
+async function showLogin(state) {
+  state ||= await fetch('/api/session').then(r => r.json()).catch(() => ({}));
+  $('#nav').hidden = true; document.body.classList.add('locked'); closeSheet?.();
+  const fp = canPasskey() && state.passkeys > 0, locked = !!state.locked;
   main.innerHTML = `<div class="login"><form class="card" id="login" autocomplete="on">
-    <div class="plate"><img src="/icon.svg" alt=""><h1>Budget Planner</h1><div class="hand">household accounts</div></div>
-    <input type="password" name="pw" placeholder="Password" autocomplete="current-password" aria-label="Password" required autofocus>
-    <button class="btn primary">Unlock</button><p class="lerr" id="lerr" role="alert"></p></form></div>`;
-  const f = $('#login');
+    <div class="plate"><img src="/icon.svg" alt=""><h1>Budget Planner</h1><div class="hand">${locked ? 'locked' : 'household accounts'}</div></div>
+    ${fp ? `<button type="button" class="btn primary" id="fp" style="width:100%;margin-bottom:12px">👆 ${locked ? 'Unlock' : 'Sign in'} with fingerprint</button>` : ''}
+    <div id="pwbox" ${fp && locked ? 'hidden' : ''}>
+    <input type="password" name="pw" placeholder="Password" autocomplete="current-password" aria-label="Password" ${fp ? '' : 'required autofocus'}>
+    <button class="btn ${fp ? '' : 'primary'}">Unlock</button></div>
+    ${fp && locked ? '<button type="button" class="btn ghost sm" id="usepw" style="margin-top:6px">Use password instead</button>' : ''}
+    <p class="lerr" id="lerr" role="alert"></p></form></div>`;
+  const f = $('#login'), done = () => { $('#nav').hidden = false; document.body.classList.remove('locked'); return boot(); };
+  const tryFp = async () => { $('#lerr').textContent = ''; try { await passkeyUnlock(); return done(); } catch (e) { if (e.name !== 'NotAllowedError') $('#lerr').textContent = e.message; } };
+  if (fp) { $('#fp').onclick = tryFp; if (locked) setTimeout(tryFp, 250); }
+  $('#usepw')?.addEventListener('click', () => { $('#pwbox').hidden = false; $('#usepw').hidden = true; f.pw.focus(); });
   f.onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking…'; $('#lerr').textContent = '';
+    e.preventDefault(); if (!f.pw.value) return;
+    const btn = f.querySelector('#pwbox button'); btn.disabled = true; btn.textContent = 'Checking…'; $('#lerr').textContent = '';
     const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: f.pw.value }) }).catch(() => null);
-    if (r?.ok) { $('#nav').hidden = false; document.body.classList.remove('locked'); return boot(); }
+    if (r?.ok) return done();
     btn.disabled = false; btn.textContent = 'Unlock';
     $('#lerr').textContent = r ? 'Wrong password' : 'Can’t reach the server';
     f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake'); f.pw.select();
   };
 }
+// coming back to the app after a while: if this device is locked, cover the screen straight away
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || document.body.classList.contains('locked')) return;
+  const s = await fetch('/api/session').then(r => r.json()).catch(() => null);
+  if (s && (s.locked || (s.needLogin && !s.ok))) showLogin(s);
+});
+// ---- settings: fingerprint
+async function fillPasskeys() {
+  const el = $('#fp-card'); if (!el) return;
+  if (!canPasskey()) { el.innerHTML = '<p class="sub" style="margin-top:0">This browser doesn’t support fingerprint sign-in.</p>'; return; }
+  const j = await (await api('/api/passkeys')).json();
+  el.innerHTML = `<p class="sub" style="margin-top:0">Sign in with your fingerprint (or face / device PIN) instead of the password. Add each phone or computer you use.</p>
+    ${j.passkeys.map(p => `<div class="mini-row"><span><b>${esc(p.name)}</b> <small class="sub">added ${fmtDate(p.created.slice(0, 10), false)}${p.lastUsed ? ` · used ${ago(p.lastUsed)}` : ''}</small></span><span></span><button class="btn sm ghost danger" data-act="fp-del" data-id="${esc(p.id)}">Remove</button></div>`).join('')}
+    <div class="row-btns" style="margin-top:8px"><button class="btn sm primary" data-act="fp-add">＋ Add this device</button></div>
+    ${j.passkeys.length ? `<label class="toggle" style="margin-top:12px"><input type="checkbox" id="fp-lock" ${j.lock ? 'checked' : ''}> Lock this device: ask for a fingerprint when the app is opened after ${j.lockMinutes} minutes away</label>` : ''}`;
+  $('#fp-lock')?.addEventListener('change', async (e) => { await api('/api/lock', { method: 'POST', body: JSON.stringify({ on: e.target.checked }) }); toast(e.target.checked ? 'This device is now locked with your fingerprint' : 'Lock turned off for this device'); });
+}
+async function addPasskey() {
+  const name = prompt('Name this device', /android/i.test(navigator.userAgent) ? 'Android phone' : /iphone|ipad/i.test(navigator.userAgent) ? 'iPhone' : 'This computer');
+  if (name === null) return;
+  try {
+    const o = await (await api('/api/passkey/register/options', { method: 'POST' })).json();
+    const response = await SimpleWebAuthnBrowser.startRegistration({ optionsJSON: o.options });
+    const v = await api('/api/passkey/register/verify', { method: 'POST', body: JSON.stringify({ ticket: o.ticket, response, name }) });
+    if (!v.ok) throw new Error((await v.json()).error);
+    toast('Fingerprint added'); fillPasskeys();
+  } catch (e) { if (e.name !== 'NotAllowedError') toast(e.name === 'InvalidStateError' ? 'This device is already added' : e.message); }
+}
 async function boot() {
   const s = await (await fetch('/api/session')).json();
-  if (s.needLogin && !s.ok) return showLogin();
+  if (s.needLogin && !s.ok) return showLogin(s);
   await load();
   try { const r = await api('/api/holidays'); if (r.ok) Core.setHolidays((await r.json()).dates); } catch {}
   try { const r = await api('/api/base-rate'); if (r.ok) { const j = await r.json(); BASE = { series: Core.mergeBaseRates(Core.BASE_RATE_FALLBACK, j.series), current: j.current, live: j.live }; } } catch {}

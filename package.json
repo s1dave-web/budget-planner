@@ -12,6 +12,8 @@
     "@fontsource-variable/figtree": "^5.3.0",
     "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource/caveat": "^5.3.0",
+    "@simplewebauthn/browser": "^13.3.0",
+    "@simplewebauthn/server": "^13.3.3",
     "pdfjs-dist": "^5.4.0",
     "web-push": "^4.0.0"
   },

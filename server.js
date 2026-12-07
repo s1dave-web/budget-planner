@@ -45,16 +45,34 @@ const SECRET = process.env.SESSION_SECRET || (() => {
   return fs.readFileSync(f, 'utf8').trim();
 })();
 const hmac = (s) => crypto.createHmac('sha256', SECRET).update(s).digest('base64url');
-const makeToken = () => { const exp = String(Date.now() + SESSION_DAYS * 864e5); return exp + '.' + hmac(exp); };
-function validToken(t) {
-  if (!t) return false;
-  const [exp, sig] = t.split('.');
-  if (!exp || !sig || Number(exp) < Date.now()) return false;
-  const a = Buffer.from(sig), b = Buffer.from(hmac(exp));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+// Session token: "<expiry>[~L].<sig>". The ~L flag means this device asked to be locked with a fingerprint: it then also
+// needs a short-lived unlock cookie (bp_unlock), renewed while the app is in use and gone after LOCK_MINUTES away.
+const LOCK_MINUTES = Number(process.env.LOCK_MINUTES || 5);
+const makeToken = (lock = false) => { const exp = String(Date.now() + SESSION_DAYS * 864e5) + (lock ? '~L' : ''); return exp + '.' + hmac(exp); };
+const makeUnlock = () => { const exp = 'U' + String(Date.now() + LOCK_MINUTES * 60e3); return exp + '.' + hmac(exp); };
+function tokenInfo(t) {
+  if (!t) return null;
+  const [body, sig] = t.split('.');
+  if (!body || !sig) return null;
+  const a = Buffer.from(sig), b = Buffer.from(hmac(body));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const exp = Number(body.replace(/^U/, '').replace(/~L$/, ''));
+  return exp > Date.now() ? { exp, lock: body.endsWith('~L'), unlock: body.startsWith('U') } : null;
 }
+const validToken = (t) => { const i = tokenInfo(t); return !!i && !i.unlock; };
 const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
-const authed = (req) => !PASSWORD || validToken(cookies(req).bp_session);
+// 'ok' | 'locked' | false
+function authState(req) {
+  if (!PASSWORD) return 'ok';
+  const c = cookies(req), si = tokenInfo(c.bp_session);
+  if (!si || si.unlock) return false;
+  if (!si.lock) return 'ok';
+  const ui = tokenInfo(c.bp_unlock);
+  return ui && ui.unlock ? 'ok' : 'locked';
+}
+const authed = (req) => authState(req) === 'ok';
+const sessionCookie = (req, lock) => `bp_session=${makeToken(lock)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`;
+const unlockCookie = (req) => `bp_unlock=${makeUnlock()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${LOCK_MINUTES * 60}${isHttps(req) ? '; Secure' : ''}`;
 const isHttps = (req) => (req.headers['x-forwarded-proto'] || '').includes('https');
 const sameHash = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 
@@ -289,6 +307,8 @@ async function getLogo(src) {
 
 // ---------- routes ----------
 const failed = new Map(); // ip -> count, for slow-down on bad passwords
+const { createPasskeys } = require('./lib/passkey');
+const passkeys = createPasskeys({ dataDir: DATA_DIR });
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
@@ -334,21 +354,34 @@ async function handle(req, res) {
     return send(res, 200, out, CORS);
   }
 
-  if (p === '/api/session') return send(res, 200, { needLogin: !!PASSWORD, ok: authed(req) });
+  if (p === '/api/session') { const st = authState(req); return send(res, 200, { needLogin: !!PASSWORD, ok: st === 'ok', locked: st === 'locked', passkeys: passkeys.count() }); }
+  // fingerprint sign-in / unlock (no session needed)
+  if (p === '/api/passkey/login/options' && req.method === 'POST') { try { return send(res, 200, await passkeys.loginOptions(req)); } catch (e) { return send(res, 400, { error: e.message }); } }
+  if (p === '/api/passkey/login/verify' && req.method === 'POST') {
+    const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+    const b = await readBody(req, 2e4).catch(() => ({}));
+    try {
+      await passkeys.loginVerify(req, b); failed.delete(ip);
+      const si = tokenInfo(cookies(req).bp_session), lock = si && !si.unlock ? si.lock : !!b.lock;
+      return send(res, 200, { ok: true }, { 'Set-Cookie': [sessionCookie(req, lock), unlockCookie(req)] });
+    } catch (e) { const n = (failed.get(ip) || 0) + 1; failed.set(ip, n); await new Promise(r => setTimeout(r, Math.min(10000, 500 * n))); return send(res, 401, { error: e.message }); }
+  }
 
   if (p === '/api/login' && req.method === 'POST') {
     const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
     const body = await readBody(req, 1e4).catch(() => ({}));
     if (PASSWORD && typeof body.password === 'string' && sameHash(body.password, PASSWORD)) {
       failed.delete(ip);
-      return send(res, 200, { ok: true }, { 'Set-Cookie': `bp_session=${makeToken()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}` });
+      // a password sign-in on a device that had the fingerprint lock keeps it (and counts as unlocked)
+      const si = tokenInfo(cookies(req).bp_session), lock = !!(si && !si.unlock && si.lock) || !!body.lock;
+      return send(res, 200, { ok: true }, { 'Set-Cookie': lock ? [sessionCookie(req, true), unlockCookie(req)] : sessionCookie(req, false) });
     }
     const n = (failed.get(ip) || 0) + 1; failed.set(ip, n);
     await new Promise(r => setTimeout(r, Math.min(10000, 500 * n)));
     return send(res, 401, { ok: false });
   }
   if (p === '/api/logout' && req.method === 'POST')
-    return send(res, 200, { ok: true }, { 'Set-Cookie': 'bp_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+    return send(res, 200, { ok: true }, { 'Set-Cookie': ['bp_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0', 'bp_unlock=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'] });
 
   if (p === '/api/notify/action' && req.method === 'POST') {
     const b = await readBody(req, 4e3).catch(() => ({}));
@@ -357,7 +390,16 @@ async function handle(req, res) {
   }
 
   if (p.startsWith('/api/')) {
-    if (!authed(req)) return send(res, 401, { error: 'login required' });
+    const st = authState(req);
+    if (st === 'locked') return send(res, 401, { error: 'locked', locked: true });
+    if (!st) return send(res, 401, { error: 'login required' });
+    // keep an unlocked, locked-device session unlocked while it's being used
+    if (PASSWORD && tokenInfo(cookies(req).bp_session)?.lock) res.setHeader('Set-Cookie', unlockCookie(req));
+    if (p === '/api/passkeys' && req.method === 'GET') { const si = tokenInfo(cookies(req).bp_session); return send(res, 200, { passkeys: passkeys.list(), lock: !!(si && si.lock), lockMinutes: LOCK_MINUTES }); }
+    if (p === '/api/passkey/register/options' && req.method === 'POST') { try { return send(res, 200, await passkeys.registerOptions(req)); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p === '/api/passkey/register/verify' && req.method === 'POST') { const b = await readBody(req, 3e4).catch(() => ({})); try { return send(res, 200, await passkeys.registerVerify(req, b)); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p.startsWith('/api/passkey/') && req.method === 'DELETE') { await passkeys.remove(decodeURIComponent(p.slice('/api/passkey/'.length))); return send(res, 200, { ok: true }); }
+    if (p === '/api/lock' && req.method === 'POST') { const b = await readBody(req, 1e3).catch(() => ({})); const on = !!b.on; return send(res, 200, { ok: true, lock: on }, { 'Set-Cookie': on ? [sessionCookie(req, true), unlockCookie(req)] : [sessionCookie(req, false), 'bp_unlock=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'] }); }
     if (p === '/api/push/key') return send(res, 200, { publicKey: notifier.publicKey });
     if (p === '/api/push/status') return send(res, 200, notifier.status());
     if (p === '/api/push/subscribe' && req.method === 'POST') {
@@ -442,7 +484,7 @@ async function handle(req, res) {
   }
 
   // shared logic + pdf.js for reading payslips in the browser
-  const extra = { '/core.js': path.join(__dirname, 'lib', 'core.js'), '/vendor/pdf.min.mjs': path.join(PDFJS, 'pdf.min.mjs'), '/vendor/pdf.worker.min.mjs': path.join(PDFJS, 'pdf.worker.min.mjs') }[p];
+  const extra = { '/core.js': path.join(__dirname, 'lib', 'core.js'), '/vendor/pdf.min.mjs': path.join(PDFJS, 'pdf.min.mjs'), '/vendor/pdf.worker.min.mjs': path.join(PDFJS, 'pdf.worker.min.mjs'), '/vendor/webauthn.js': path.join(__dirname, 'node_modules', '@simplewebauthn', 'browser', 'dist', 'bundle', 'index.umd.min.js') }[p];
   if (extra) {
     const buf = await fsp.readFile(extra).catch(() => null);
     if (!buf) return send(res, 404, 'not found');
