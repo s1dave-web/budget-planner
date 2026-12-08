@@ -283,12 +283,20 @@ function energySettingsSheet() {
     };
   });
 }
+// Under a debt payment: what's left on that debt once it's paid
+function debtLeft(i) {
+  if (i.kind !== 'out') return '';
+  const d = (D.debts || []).find(x => x.payee && x.payee === i.payee); if (!d) return '';
+  const a = Core.debtAfterPayment(D, i, baseSeries(), debtStats(d).full); if (!a) return '';
+  if (a.already_cleared) return `<div class="desc debt-left warn">${esc(d.name)} is paid off by ${dLabel(a.already_cleared)} — this payment may not be needed</div>`;
+  return `<div class="desc debt-left">${a.cleared ? `<b>Clears ${esc(d.name)}</b> 🎉` : `Remaining balance after payment: <b class="num">${money(a.balance_after, { pence: true })}</b>`}</div>`;
+}
 function itemRow(i, k) {
   const p = payee(i.payee);
   const desc = [fmtDate(i.date), p.category, i.est ? energyLine(i.est) : '', i.note].filter(Boolean).map(esc).join(' · ');
   const badge = i.planned != null && Math.abs(i.planned - i.amount) >= 0.01 ? `<span class="badge est" title="Planned ${money(i.planned, { pence: true })}">${i.amount > i.planned ? '▲' : '▼'} ${money(Math.abs(i.amount - i.planned), { pence: true })}</span>` : i.unplanned ? '<span class="badge est" title="Found on your bank statement">Unplanned</span>' : i.est && !i.paid ? (i.manual ? `<span class="badge" title="Home Assistant estimate ${money(i.est.total, { pence: true })}">Est. ${money(i.est.total)}</span>` : `<span class="badge est" title="From Home Assistant — updates hourly">${i.est.method === 'actual' ? 'Usage' : 'Estimate'}</span>`) : i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
   return `<div class="item ${i.paid ? 'paid' : ''}" data-act="edit-item" data-k="${k}" data-id="${i.id}">
-    ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))} ${badge}</div><div class="desc">${desc}</div></div>
+    ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))} ${badge}</div><div class="desc">${desc}</div>${debtLeft(i)}</div>
     ${i.paid ? `<span class="stamp ${i.kind === 'in' ? 'in' : ''}">${i.kind === 'in' ? 'Received' : 'Paid'}</span>` : ''}
     <div class="amt num ${i.kind === 'in' ? 'pos' : ''}">${i.kind === 'in' ? '+' : ''}${money(i.amount)}</div>
     <button class="check ${i.paid ? 'on' : ''}" data-act="toggle-paid" data-k="${k}" data-id="${i.id}" aria-label="${i.kind === 'in' ? 'Received' : 'Paid'}"><svg viewBox="0 0 24 24"><path d="M4 13.5c2 1.2 3.6 3 4.8 5.2C11.5 12 15.2 7 21 3"/></svg></button>

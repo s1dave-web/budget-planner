@@ -359,3 +359,6 @@ body.locked main::before { display: none; }
 .sheet-stats .card { padding: 12px; }
 .sheet-stats .value { font-size: 22px !important; }
 @media (max-width: 560px) { .sheet-stats { gap: 6px; } .sheet-stats .card { padding: 9px; } .sheet-stats .value { font-size: 16px !important; } .sheet-stats .label { font-size: 10px; } }
+.desc.debt-left { margin-top: 2px; white-space: normal; color: var(--ink-2); }
+.desc.debt-left b { color: var(--ink); font-weight: 600; }
+.desc.debt-left.warn { color: var(--out); }

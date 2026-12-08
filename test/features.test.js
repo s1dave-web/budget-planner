@@ -197,3 +197,19 @@ test('payday plan: keep £1,200 in the current account and the spending account,
   C.recordPlan(D, P.moves, '2026-12-21');
   assert.strictEqual(C.currentAccount(D, '2026-12-21').balance, 1265 - 1565);
 });
+
+test('balance left after each debt payment', () => {
+  const D = { settings: { payday: 21 }, recurring: [], payees: { VERY: { name: 'Very', category: 'Debt' } },
+    debts: [{ id: 'v', name: 'Very', payee: 'VERY', balance: 400, balanceDate: '2026-12-01', apr: 0, payment: 150 }],
+    periods: {
+      '2026-12': { payday: '2026-12-21', items: [{ id: 'a', date: '2026-12-21', payee: 'VERY', amount: 150, kind: 'out' }] },
+      '2027-01': { payday: '2027-01-21', items: [{ id: 'b', date: '2027-01-21', payee: 'VERY', amount: 150, kind: 'out' }] },
+      '2027-02': { payday: '2027-02-19', items: [{ id: 'c', date: '2027-02-19', payee: 'VERY', amount: 150, kind: 'out' }] },
+      '2027-03': { payday: '2027-03-19', items: [{ id: 'd', date: '2027-03-19', payee: 'VERY', amount: 150, kind: 'out' }] },
+    } };
+  const at = (k) => C.debtAfterPayment(D, D.periods[k].items[0]);
+  assert.strictEqual(at('2026-12').balance_after, 250);
+  assert.strictEqual(at('2027-01').balance_after, 100);
+  assert.ok(at('2027-02').cleared);
+  assert.strictEqual(at('2027-03').already_cleared, '2027-02-19');
+});
