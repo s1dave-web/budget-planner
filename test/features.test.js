@@ -213,3 +213,35 @@ test('balance left after each debt payment', () => {
   assert.ok(at('2027-02').cleared);
   assert.strictEqual(at('2027-03').already_cleared, '2027-02-19');
 });
+
+test('bills move off weekends and bank holidays; income moves earlier; the mortgage stays put', () => {
+  const D = { settings: { payday: 21 }, debts: [], payees: {},
+    recurring: [
+      { id: 'm', payee: 'RENT', amount: 750, freq: 'monthly', day: 23, kind: 'out', workday: 'none' },
+      { id: 'b', payee: 'BB', amount: 30, freq: 'monthly', day: 23, kind: 'out' },
+      { id: 'x', payee: 'XMAS', amount: 10, freq: 'annual', months: [12], day: 25, kind: 'out' },
+      { id: 'i', payee: 'RENTIN', amount: 100, freq: 'monthly', day: 23, kind: 'in' },
+      { id: 's', payee: 'SALARY', amount: 3000, freq: 'monthly', day: 'payday', kind: 'in' },
+    ],
+    periods: { '2026-12': { payday: '2026-12-21', items: [] }, '2027-01': { payday: '2027-01-21', items: [] } } };
+  const jan = C.recurringFor(D, '2027-01');
+  const on = (list, p) => list.find(i => i.payee === p).date;
+  // 23 Jan 2027 is a Saturday
+  assert.strictEqual(on(jan, 'RENT'), '2027-01-23');
+  assert.strictEqual(on(jan, 'BB'), '2027-01-25');
+  assert.strictEqual(on(jan, 'RENTIN'), '2027-01-22');
+  assert.strictEqual(on(jan, 'SALARY'), '2027-01-21');
+  // Christmas Day 2026 (Fri) → Boxing Day substitute Mon 28 → Tue 29
+  assert.strictEqual(on(C.recurringFor(D, '2026-12'), 'XMAS'), '2026-12-29');
+  // existing payments made before the rules: re-dated, but hand-moved ones left alone
+  D.periods['2027-01'].items = [{ id: '1', payee: 'BB', amount: 30, kind: 'out', date: '2027-01-23' }, { id: '2', payee: 'RENT', amount: 750, kind: 'out', date: '2027-01-23' }];
+  D.periods['2026-12'].items = [{ id: '3', payee: 'BB', amount: 30, kind: 'out', date: '2026-12-29' }];
+  const moved = C.redateRecurring(D, '2026-12');
+  assert.deepStrictEqual(moved.map(m => [m.payee, m.to]), [['BB', '2027-01-25']]);
+  assert.strictEqual(D.periods['2026-12'].items[0].date, '2026-12-29');
+  // switching the mortgage to "next" moves it; back to "none" moves it back
+  D.recurring[0].workday = 'next'; C.redateRecurring(D, '2026-12');
+  assert.strictEqual(D.periods['2027-01'].items.find(i => i.payee === 'RENT').date, '2027-01-25');
+  D.recurring[0].workday = 'none'; C.redateRecurring(D, '2026-12');
+  assert.strictEqual(D.periods['2027-01'].items.find(i => i.payee === 'RENT').date, '2027-01-23');
+});

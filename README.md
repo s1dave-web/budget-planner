@@ -112,6 +112,10 @@ Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an
 - Transactions are remembered, so importing an overlapping statement doesn't double up.
 - When you confirm a match, the bank's description is learned for that payee.
 
+## Weekends and bank holidays
+
+Recurring bills that land on a weekend or UK bank holiday move to the next working day, and money in (other than salary on payday, which already moves to the working day before) arrives the working day before. Each recurring bill has an **If it falls on a weekend or bank holiday** option — choose **Same day** for anything that always comes out on its date, like many mortgages. Changing the option re-dates unpaid payments, moving them into the right pay period if they cross payday. Payments you've moved by hand are left alone.
+
 ## Energy bill estimate
 
 If Home Assistant is connected (Settings → Home Assistant) and has the [Octopus Energy integration](https://github.com/BottlecapDave/HomeAssistant-OctopusEnergy), the planner reads each day's electricity and gas cost (standing charges included) and export earnings from its `…_accumulative_cost` sensors every hour, keeping about two years.

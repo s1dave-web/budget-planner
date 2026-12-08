@@ -80,22 +80,7 @@ function periodTotals(k) {
 }
 
 // ---------------------------------------------------------------- recurring generation
-function recurringFor(k) {
-  const start = periodStart(k), end = periodEnd(k), out = [];
-  const [, pm] = keyParts(k);
-  for (const r of D.recurring) {
-    const push = (date) => out.push({ id: uid(), date, payee: r.payee, amount: Core.recurringAmount(r, date), kind: r.kind || 'out', paid: false, note: '' });
-    if (r.day === 'payday') { if (r.freq === 'monthly' || (r.months || []).includes(pm)) push(start); continue; }
-    for (const kk of [k, nextKey(k)]) {
-      const [y, m] = keyParts(kk);
-      if (r.freq !== 'monthly' && !(r.months || []).includes(m)) continue;
-      const day = r.day === 'last' ? daysIn(y, m) : Math.min(+r.day || 1, daysIn(y, m));
-      const date = `${y}-${pad(m)}-${pad(day)}`;
-      if (date >= start && date <= end) push(date);
-    }
-  }
-  return out;
-}
+const recurringFor = (k, only) => Core.recurringFor(D, k, only);
 function fillFromRecurring(k) {
   const p = D.periods[k];
   const have = new Set(p.items.map(i => i.payee + '|' + i.kind));
@@ -1291,6 +1276,7 @@ function editRecurring(id) {
     <div class="frow">${F('Amount (£)', `<input name="amount" type="number" step="0.01" inputmode="decimal" value="${esc(r.amount)}">`)}${F('Type', `<select name="kind"><option value="out" ${r.kind !== 'in' ? 'selected' : ''}>Money out</option><option value="in" ${r.kind === 'in' ? 'selected' : ''}>Money in</option></select>`)}</div>
     <div class="frow">${F('How often', `<select name="freq">${[['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['annual', 'Yearly']].map(([v, l]) => `<option value="${v}" ${r.freq === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}${F('Day', `<select name="day">${dayOpts}</select>`)}</div>
     <div class="field"><label>Price changes <span style="text-transform:none;font-weight:500">— e.g. an April price rise. The amount above is the price before the first change.</span></label><div id="price-rows"></div><button type="button" class="btn sm" data-padd>＋ Add price change</button></div>
+    <div class="field" id="wdfield">${F('If it falls on a weekend or bank holiday', `<select name="workday">${Object.entries(Core.WORKDAY_RULES).map(([v, l]) => `<option value="${v}" ${Core.workdayRule(r) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}</div>
     <div class="field" id="mfield"><label>In which months</label><div class="months-pick">${MONTHS.map((m, i) => `<button type="button" data-m="${i + 1}" class="${months.includes(i + 1) ? 'on' : ''}">${m}</button>`).join('')}</div></div>
     ${id ? `<label class="toggle"><input type="checkbox" name="propagate"> Also update unpaid payments from ${keyLabel(currentKey(), true)} onwards</label>` : '<label class="toggle"><input type="checkbox" name="propagate" checked> Add to existing future months</label>'}
     <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`,
@@ -1300,8 +1286,8 @@ function editRecurring(id) {
     const readPrices = () => $$('#price-rows [data-pi]', el).forEach(row => { const p = prices[+row.dataset.pi]; p.from = row.querySelector('[data-pf=from]').value; p.amount = +row.querySelector('[data-pf=amount]').value || 0; });
     const drawPrices = () => { $('#price-rows', el).innerHTML = prices.map((p, i) => `<div class="frow" style="grid-template-columns:1.3fr 1fr auto;gap:6px;margin-bottom:6px" data-pi="${i}"><input type="date" data-pf="from" value="${esc(p.from || '')}" title="From"><input type="number" step="0.01" data-pf="amount" value="${esc(p.amount ?? '')}" placeholder="£ new price"><button type="button" class="btn sm ghost danger" data-pdel="${i}">✕</button></div>`).join(''); };
     drawPrices();
-    const mf = $('#mfield', el), sync = () => mf.hidden = val('freq') === 'monthly';
-    el.querySelector('[name=freq]').addEventListener('change', sync); sync();
+    const mf = $('#mfield', el), wf = $('#wdfield', el), sync = () => { mf.hidden = val('freq') === 'monthly'; wf.hidden = val('day') === 'payday'; };
+    el.querySelector('[name=freq]').addEventListener('change', sync); el.querySelector('[name=day]').addEventListener('change', sync); sync();
     el.onclick = (e) => {
       if (e.target.closest('[data-padd]')) { readPrices(); prices.push({ from: '', amount: '' }); return drawPrices(); }
       const pd = e.target.closest('[data-pdel]'); if (pd) { readPrices(); prices.splice(+pd.dataset.pdel, 1); return drawPrices(); }
@@ -1315,13 +1301,15 @@ function editRecurring(id) {
       r.payee = resolvePayee('payee', val('kind')); r.amount = +val('amount') || 0; r.kind = val('kind'); r.freq = val('freq');
       r.prices = prices.filter(p => p.from && p.amount).sort((x, y) => x.from.localeCompare(y.from)); if (!r.prices.length) delete r.prices;
       r.day = ['payday', 'last'].includes(val('day')) ? val('day') : +val('day'); r.months = r.freq === 'monthly' ? [] : months;
+      const wd = val('workday'), ruleChanged = wd !== Core.workdayRule(r); if (wd === (r.kind === 'in' ? 'prev' : 'next')) delete r.workday; else r.workday = wd;
       const prop = sheet.querySelector('[name=propagate]')?.checked, from = currentKey();
       if (!id) D.recurring.push(r);
       if (prop) for (const k of keys().filter(k => k >= from)) {
         if (id) for (const it of D.periods[k].items) { if (it.payee === oldPayee && !it.paid) { it.payee = r.payee; it.amount = Core.recurringAmount(r, it.date); } }
         else { const add = recurringFor(k).filter(i => i.payee === r.payee); D.periods[k].items.push(...add); }
       }
-      closeSheet(); commit();
+      const moved = id && (prop || ruleChanged) ? Core.redateRecurring(D).filter(m => m.payee === r.payee) : [];
+      closeSheet(); commit(); if (moved.length) toast(`Moved ${moved.length} payment${moved.length === 1 ? '' : 's'} to fit the working-day rule`);
     };
   });
 }

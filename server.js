@@ -262,6 +262,8 @@ const t212 = createT212({ dataDir: DATA_DIR, mutate });
 const solarHA = createSolarHA({ dataDir: DATA_DIR, mutate });
 t212.start(); solarHA.start(async () => (await readStore()).data);
 const mcp = createMcp({ read: readStore, mutate, baseInfo, t212, solarHA });
+// One-off: move existing unpaid bills off weekends and bank holidays (after the bank holiday list has loaded)
+setTimeout(() => mutate((D) => { D.settings ||= {}; if (D.settings.workdays) return; const m = CORE.redateRecurring(D); D.settings.workdays = 1; if (m.length) console.log(`Moved ${m.length} payments to working days`); }).catch(e => console.log('Working-day re-date failed:', e.message)), 15000).unref();
 const { createNotifier } = require('./lib/notify');
 const notifier = createNotifier({ dataDir: DATA_DIR, readStore, mutate, secret: SECRET, contact: process.env.PUSH_CONTACT });
 const oauth = createOAuth({ dataDir: DATA_DIR, secret: SECRET + ':oauth', checkPassword: (p) => !!PASSWORD && typeof p === 'string' && sameHash(p, PASSWORD), redirectHosts: REDIRECT_HOSTS });
