@@ -112,6 +112,14 @@ Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an
 - Transactions are remembered, so importing an overlapping statement doesn't double up.
 - When you confirm a match, the bank's description is learned for that payee.
 
+## Energy bill estimate
+
+If Home Assistant is connected (Settings → Home Assistant) and has the [Octopus Energy integration](https://github.com/BottlecapDave/HomeAssistant-OctopusEnergy), the planner reads each day's electricity and gas cost (standing charges included) and export earnings from its `…_accumulative_cost` sensors every hour, keeping about two years.
+
+Each energy payment (payee `ENERGY` by default) is set to the bill for the statement period it pays: the last whole period that ended before the payment date (calendar months by default). A finished period is the actual usage. One that is still running is the usage so far plus the remaining days at the last fortnight's average. One that hasn't started uses the same dates last year. Open the payment to see the electricity / gas / export split.
+
+Unpaid payments follow the estimate. If you type your own amount it is left alone; **Use the estimate** puts it back. Under **Energy bill** you can change the statement start day, whether export is taken off the bill, and which payee is the energy bill. Claude can read it with `get_energy_estimate` and change it with `set_energy_bill`.
+
 ## Overpayments, retirement, base-rate alerts, solar
 
 - **What if I overpay?** On each debt with interest: an extra amount each month and/or a lump sum. It shows the new payoff date, how much sooner, the interest saved, and a comparison with investing the same money instead.

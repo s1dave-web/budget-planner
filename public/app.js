@@ -252,10 +252,41 @@ function barChart(T) {
   });
   return s + '</svg>';
 }
+// ---- energy bill estimate (from Home Assistant's Octopus cost sensors)
+const ESTM = { actual: 'usage', so_far_plus_recent: 'so far + forecast', recent_average: 'forecast', last_year: 'same dates last year' };
+const usageLabel = (e) => { const a = e.from, b = e.to; return a.slice(8) === '01' && b.slice(0, 7) === a.slice(0, 7) && Core.addDays(b, 1).slice(8) === '01' ? MONTHS[+a.slice(5, 7) - 1] + ' ' + a.slice(0, 4) : `${fmtDate(a, false)} – ${fmtDate(b, false)}`; };
+function energyLine(e) {
+  return `${usageLabel(e)} ${ESTM[e.method] || ''}: ${money(e.electricity)} elec + ${money(e.gas)} gas${e.net_export && e.export ? ` − ${money(e.export)} export` : ''}`;
+}
+function energyPanel(it) {
+  const e = Core.energyForItem(D, it) || it.est; if (!e) return '';
+  const pct = e.days ? Math.round(e.known_days / e.days * 100) : 0;
+  return `<div class="card" style="padding:12px 14px;margin:0 0 12px;background:var(--paper-2)">
+    <div class="sub" style="margin-bottom:6px">Home Assistant estimate for <b>${esc(usageLabel(e))}</b>${e.method === 'actual' ? ' (complete)' : e.method === 'last_year' ? ` — based on the same dates last year` : ` — ${e.known_days} of ${e.days} days used so far, the rest at the recent daily average`}</div>
+    <div class="kv" style="margin-top:0"><div><div class="k">Electricity</div><div class="v num">${money(e.electricity, { pence: true })}</div></div><div><div class="k">Gas</div><div class="v num">${money(e.gas, { pence: true })}</div></div><div><div class="k">Export${e.net_export ? '' : ' (not deducted)'}</div><div class="v num">−${money(e.export, { pence: true })}</div></div><div><div class="k">Bill</div><div class="v num"><b>${money(e.total, { pence: true })}</b></div></div></div>
+    ${e.method !== 'actual' && e.method !== 'last_year' ? `<div class="bar" style="margin-top:8px;height:6px"><i style="width:${pct}%"></i></div>` : ''}
+    <p class="sub" style="margin:8px 0 0">Includes standing charges. ${it.manual ? `You set this payment yourself, so it isn’t updated. <a href="#" data-s="use-est">Use the estimate</a>` : it.paid ? '' : 'This payment follows the estimate and updates every hour until it’s paid.'} <a href="#" data-s="energy-settings">Settings</a></p></div>`;
+}
+function energySettingsSheet() {
+  const S = Core.energySettings(D), E = D.energy || {}, ds = Object.keys(E.days || {}).sort();
+  openSheet(`<h3>Energy bill estimate</h3>
+    <p class="sub" style="margin-top:-8px">Uses the Octopus Energy integration in Home Assistant: each day’s electricity and gas cost (standing charges included), less export earnings. ${ds.length ? `Data from ${dLabel(ds[0])} to ${dLabel(ds[ds.length - 1])}${E.synced ? `, synced ${ago(E.synced)}` : ''}.` : 'No data yet — connect Home Assistant below.'}</p>
+    <div class="frow">${F('Energy bill payee', `<select name="epayee">${payeeOptions(S.payee)}</select>`)}${F('Statement periods start on', `<select name="sday">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${+S.statement_day === i + 1 ? 'selected' : ''}>${i === 0 ? '1st (calendar months)' : ordinal(i + 1)}</option>`).join('')}</select>`, 'The bill you pay covers the last whole period before the payment date')}</div>
+    <label class="toggle"><input type="checkbox" name="netx" ${S.net_export ? 'checked' : ''}> Take export earnings off the bill</label>
+    <label class="toggle"><input type="checkbox" name="auto" ${S.auto ? 'checked' : ''}> Keep unpaid energy payments set to the estimate</label>
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+    el.onclick = (e) => {
+      const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+      if (a === 'cancel') return closeSheet();
+      D.energy ||= {}; D.energy.settings = { payee: val('epayee'), statement_day: +val('sday') || 1, net_export: el.querySelector('[name=netx]').checked, auto: el.querySelector('[name=auto]').checked };
+      const ch = Core.applyEnergyEstimates(D); closeSheet(); commit(); toast(ch.length ? `Updated ${ch.length} energy payment${ch.length === 1 ? '' : 's'}` : 'Saved');
+    };
+  });
+}
 function itemRow(i, k) {
   const p = payee(i.payee);
-  const desc = [fmtDate(i.date), p.category, i.note].filter(Boolean).map(esc).join(' · ');
-  const badge = i.planned != null && Math.abs(i.planned - i.amount) >= 0.01 ? `<span class="badge est" title="Planned ${money(i.planned, { pence: true })}">${i.amount > i.planned ? '▲' : '▼'} ${money(Math.abs(i.amount - i.planned), { pence: true })}</span>` : i.unplanned ? '<span class="badge est" title="Found on your bank statement">Unplanned</span>' : i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
+  const desc = [fmtDate(i.date), p.category, i.est ? energyLine(i.est) : '', i.note].filter(Boolean).map(esc).join(' · ');
+  const badge = i.planned != null && Math.abs(i.planned - i.amount) >= 0.01 ? `<span class="badge est" title="Planned ${money(i.planned, { pence: true })}">${i.amount > i.planned ? '▲' : '▼'} ${money(Math.abs(i.amount - i.planned), { pence: true })}</span>` : i.unplanned ? '<span class="badge est" title="Found on your bank statement">Unplanned</span>' : i.est && !i.paid ? (i.manual ? `<span class="badge" title="Home Assistant estimate ${money(i.est.total, { pence: true })}">Est. ${money(i.est.total)}</span>` : `<span class="badge est" title="From Home Assistant — updates hourly">${i.est.method === 'actual' ? 'Usage' : 'Estimate'}</span>`) : i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
   return `<div class="item ${i.paid ? 'paid' : ''}" data-act="edit-item" data-k="${k}" data-id="${i.id}">
     ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))} ${badge}</div><div class="desc">${desc}</div></div>
     ${i.paid ? `<span class="stamp ${i.kind === 'in' ? 'in' : ''}">${i.kind === 'in' ? 'Received' : 'Paid'}</span>` : ''}
@@ -584,9 +615,15 @@ async function fillIntegrations() {
       ${(ts.connections || []).map(c => `<div class="mini-row"><span><b>${esc(c.label)}</b> <small class="sub">key ${esc(c.keyHint || '')} · synced ${ago(c.lastSync)}</small>${c.lastError ? `<br><small class="neg">${esc(c.lastError)}</small>` : ''}</span><button class="btn sm" data-act="t212-sync" data-id="${esc(c.id)}">Sync</button><button class="btn sm ghost danger" data-act="t212-off" data-id="${esc(c.id)}">Remove</button></div>`).join('')}
       <div class="row-btns" style="margin-top:10px"><button class="btn sm primary" data-act="t212-setup">${ts.configured ? '＋ Connect another account' : 'Connect'}</button></div>`;
     if (h) h.innerHTML = hs.configured
-      ? `<p class="sub" style="margin-top:0">Monthly figures sync every hour${hs.lastSync ? ` · last ${ago(hs.lastSync)}` : ''}${hs.region ? ` · Octopus region ${esc(hs.region)}` : ''}.${hs.consumption && hs.import_cost ? '' : ' <span class="neg">Add the house consumption and grid cost sensors for the full saving.</span>'}${hs.lastError ? ` <span class="neg">${esc(hs.lastError)}</span>` : ''}</p><div class="row-btns"><button class="btn sm primary" data-act="ha-sync">Sync now</button><button class="btn sm" data-act="ha-setup">Change</button><button class="btn sm ghost danger" data-act="ha-off">Disconnect</button></div>`
+      ? `<p class="sub" style="margin-top:0">Monthly figures sync every hour${hs.lastSync ? ` · last ${ago(hs.lastSync)}` : ''}${hs.region ? ` · Octopus region ${esc(hs.region)}` : ''}.${hs.consumption && hs.import_cost ? '' : ' <span class="neg">Add the house consumption and grid cost sensors for the full saving.</span>'}${hs.lastError ? ` <span class="neg">${esc(hs.lastError)}</span>` : ''}</p>${energyStatus(hs)}<div class="row-btns"><button class="btn sm primary" data-act="ha-sync">Sync now</button><button class="btn sm" data-act="energy-settings">Energy bill</button><button class="btn sm" data-act="ha-setup">Change</button><button class="btn sm ghost danger" data-act="ha-off">Disconnect</button></div>`
       : `<p class="sub" style="margin-top:0">Fills in solar savings every month automatically — history included — from Home Assistant’s energy statistics.</p><button class="btn sm primary" data-act="ha-setup">Connect</button>`;
   } catch {}
+}
+function energyStatus(hs) {
+  const E = D.energy || {}, n = Object.keys(E.days || {}).length, x = hs.energy || {};
+  if (hs.energyError) return `<p class="sub neg">Energy bill: ${esc(hs.energyError)}</p>`;
+  if (!x.elec && !x.elec_prev) return '<p class="sub">Energy bill estimate: no Octopus Energy cost sensors found in Home Assistant.</p>';
+  return `<p class="sub">Energy bill estimate: ${n} days of Octopus costs${x.gas || x.gas_prev ? ' (electricity, gas' + (x.export ? ', export)' : ')') : ''}${E.synced ? ` · ${ago(E.synced)}` : ''}.</p>`;
 }
 function t212Setup() {
   const accs = (D.savings?.accounts || []);
@@ -1117,7 +1154,7 @@ function vSettings() {
     </div>
     <div class="card"><b style="font:600 20px var(--serif)">Fingerprint</b><div id="fp-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card"><b style="font:600 20px var(--serif)">Trading 212</b><div id="t212-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
-    <div class="card"><b style="font:600 20px var(--serif)">Home Assistant (solar)</b><div id="ha-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
+    <div class="card"><b style="font:600 20px var(--serif)">Home Assistant (solar &amp; energy bill)</b><div id="ha-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card">
       <b>Backup & export</b><p class="sub">The server also keeps the last 50 versions automatically (in the data volume, under <code>backups/</code>).</p>
       <div class="row-btns"><button class="btn" data-act="export">Download JSON</button><button class="btn" data-act="export-txt">Export as text (old format)</button><label class="btn">Import JSON<input type="file" id="import" accept=".json,application/json" hidden></label></div>
@@ -1213,6 +1250,7 @@ function editItem(k, id) {
   openSheet(`<h3>${id ? 'Edit payment' : 'Add payment'}</h3>
     ${F('Payee', `<select name="payee">${payeeOptions(it.payee)}</select>`)}
     ${payeeFields(py)}
+    ${id && it.kind === 'out' && it.payee === Core.energySettings(D).payee && D.energy?.days ? energyPanel(it) : ''}
     <div class="frow">${F('Amount (£)', `<input name="amount" type="number" step="0.01" inputmode="decimal" value="${esc(it.amount)}">`)}${F('Date', `<input name="date" type="date" value="${esc(it.date)}">`)}</div>
     <div class="frow">${F('Type', `<select name="kind"><option value="out" ${it.kind === 'out' ? 'selected' : ''}>Money out</option><option value="in" ${it.kind === 'in' ? 'selected' : ''}>Money in</option></select>`)}${F('Note', `<input name="note" value="${esc(it.note || '')}" placeholder="optional">`)}</div>
     <label class="toggle"><input type="checkbox" name="paid" ${it.paid ? 'checked' : ''}> ${it.kind === 'in' ? 'Received' : 'Paid'}</label>
@@ -1223,6 +1261,9 @@ function editItem(k, id) {
       const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
       if (a === 'cancel') return closeSheet();
       if (a === 'del') { if (confirm('Delete this payment?')) { p.items = p.items.filter(i => i.id !== id); closeSheet(); commit(); } return; }
+      if (a === 'energy-settings') { e.preventDefault(); closeSheet(); return energySettingsSheet(); }
+      if (a === 'use-est') { e.preventDefault(); delete it.manual; Core.applyEnergyEstimates(D); closeSheet(); commit(); return toast(`Back on the estimate: ${money(it.amount, { pence: true })}`); }
+      if (it.est && Math.abs((+val('amount') || 0) - it.amount) > 0.004) it.manual = true;
       if (it.verified && Math.abs((+val('amount') || 0) - it.amount) > 0.004) it.verified = false;
       it.payee = resolvePayee('payee', val('kind')); it.amount = +val('amount') || 0; it.date = val('date') || it.date; it.kind = val('kind'); it.note = val('note').trim();
       it.paid = sheet.querySelector('[name=paid]').checked;
@@ -1555,8 +1596,9 @@ document.addEventListener('click', async (e) => {
     case 'stmt': importStatement(); break;
     case 't212-setup': t212Setup(); break;
     case 'ha-setup': haSetup(); break;
+    case 'energy-settings': energySettingsSheet(); break;
     case 't212-sync': { toast('Syncing with Trading 212…'); const r = await api('/api/t212/sync' + (el.dataset.id ? '?id=' + encodeURIComponent(el.dataset.id) : ''), { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Trading 212: ${money(j.value, { pence: true })}`); await refreshFromServer(); } break; }
-    case 'ha-sync': { toast('Syncing with Home Assistant…'); const r = await api('/api/solar-ha/poll', { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Synced ${j.last?.months ?? 0} months`); await refreshFromServer(); fillIntegrations(); } break; }
+    case 'ha-sync': { toast('Syncing with Home Assistant…'); const r = await api('/api/solar-ha/poll', { method: 'POST' }); const j = await r.json(); if (!r.ok) toast(j.error || 'Sync failed'); else { toast(`Synced ${j.last?.months ?? 0} months${j.last?.energy_days ? `, ${j.last.energy_days} days of energy costs` : ''}`); await refreshFromServer(); fillIntegrations(); } break; }
     case 't212-off': if (confirm('Disconnect this Trading 212 account? It stays in the planner with its history.')) { await api('/api/t212' + (el.dataset.id ? '?id=' + encodeURIComponent(el.dataset.id) : ''), { method: 'DELETE' }); fillIntegrations(); } break;
     case 'ha-off': if (confirm('Disconnect Home Assistant? Months already recorded stay.')) { await api('/api/solar-ha', { method: 'DELETE' }); fillIntegrations(); } break;
     case 'sv-bal': editBalance(el.dataset.id); break;
