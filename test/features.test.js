@@ -325,3 +325,14 @@ test('spending account gets at least £50 on payday, the rest to the Stocks ISA'
   assert.deepStrictEqual([b[`plan:${k}:invest`].to.after, b[`plan:${k}:stocks_isa`].to.after], [1300, 5950]);
   assert.strictEqual(C.paydayPlan(D).invest.top_up, 50);
 });
+
+test('current account: pay lands before that day\'s bills when finding the lowest point', () => {
+  const t = C.today(), pd = C.addDays(t, 4), k = pd.slice(0, 7) === t.slice(0, 7) ? C.nextKey(t.slice(0, 7)) : pd.slice(0, 7);
+  const D = { settings: { payday: 21 }, debts: [], recurring: [], payees: { SALARY: { name: 'Salary' }, X: { name: 'Bill' } },
+    current: { name: 'Nationwide', balance: 500, date: t, paidIds: [] },
+    periods: { [C.prevKey(k)]: { payday: C.addDays(t, -26), items: [] }, [k]: { payday: pd, items: [
+      { id: 'b', date: pd, payee: 'X', amount: 800, kind: 'out' }, { id: 's', date: pd, payee: 'SALARY', amount: 3000, kind: 'in' }] } } };
+  const ca = C.currentAccount(D);
+  assert.strictEqual(ca.lowest.balance, 500);
+  assert.strictEqual(ca.after_payday, 2700);
+});
