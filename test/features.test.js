@@ -245,3 +245,49 @@ test('bills move off weekends and bank holidays; income moves earlier; the mortg
   D.recurring[0].workday = 'none'; C.redateRecurring(D, '2026-12');
   assert.strictEqual(D.periods['2027-01'].items.find(i => i.payee === 'RENT').date, '2027-01-23');
 });
+
+test('payday plan transfers and running balances', () => {
+  const t = C.today(), pd1 = C.addDays(t, 5), pd2 = C.addDays(pd1, 30);
+  const k1 = pd1.slice(0, 7) === t.slice(0, 7) ? C.nextKey(t.slice(0, 7)) : pd1.slice(0, 7);
+  const k0 = C.prevKey(k1), k2 = C.nextKey(k1);
+  const D = { settings: { payday: 21, plan: { invest_spend: 300 } }, debts: [], recurring: [],
+    payees: { SALARY: { name: 'Salary', category: 'Income' }, RENT: { name: 'Mortgage' }, PRIME: { name: 'Prime', from: 'other' } },
+    current: { name: 'Nationwide FlexDirect', balance: 1500, date: t, paidIds: [] },
+    savings: { accounts: [
+      { id: 'inv', name: 'Trading 212 Invest', type: 'invest', balances: [{ date: t, value: 900 }] },
+      { id: 'cash', name: 'Trading 212 Cash ISA', type: 'cash_isa', balances: [{ date: t, value: 50000 }] },
+      { id: 'stk', name: 'Trading 212 Stocks ISA', type: 'stocks_isa', balances: [{ date: t, value: 1000 }] },
+    ] },
+    periods: {
+      [k0]: { payday: C.addDays(t, -25), items: [{ id: 'b0', date: C.addDays(t, 2), payee: 'RENT', amount: 200, kind: 'out' }] },
+      [k1]: { payday: pd1, items: [
+        { id: 's1', date: pd1, payee: 'SALARY', amount: 3000, kind: 'in' },
+        { id: 'r1', date: C.addDays(pd1, 2), payee: 'RENT', amount: 1000, kind: 'out' },
+        { id: 'p1', date: C.addDays(pd1, 3), payee: 'PRIME', amount: 9, kind: 'out' } ] },
+      [k2]: { payday: pd2, items: [
+        { id: 's2', date: pd2, payee: 'SALARY', amount: 3000, kind: 'in' },
+        { id: 'r2', date: C.addDays(pd2, 2), payee: 'RENT', amount: 1000, kind: 'out' } ] },
+    } };
+  C.applyPlanTransfers(D);
+  const mv = (k) => Object.fromEntries(D.periods[k].items.filter(i => i.plan).map(i => [i.plan, i.amount]));
+  // k1: 1500 − 200 + 3000 − 1000 = 3300 lowest → 2100 spare; invest 900 → top up 300; stocks 1800 (cash ISA already over target)
+  assert.deepStrictEqual(mv(k1), { invest: 300, stocks_isa: 1800 });
+  // k2: start 1200, +3000 −1000 → spare 2000; invest 1200 − 9 prime − 300 spending → top up 309
+  assert.deepStrictEqual(mv(k2), { invest: 309, stocks_isa: 1691 });
+  const P = C.projectAccounts(D);
+  assert.strictEqual(P.balances.b0.after, 1300);
+  assert.strictEqual(P.balances.r1.after, 1200);
+  assert.strictEqual(P.balances.p1.after, 1191); // the spending account after the T212 bill
+  assert.strictEqual(P.balances.r2.after, 1200);
+  // the plan's own figure for the next payday matches, and isn't eaten by its own transfers
+  const plan = C.paydayPlan(D);
+  assert.strictEqual(plan.total_to_move, 2100);
+  // ticking the transfer keeps it and stops recalculating that month
+  D.periods[k1].items.find(i => i.plan === 'stocks_isa').paid = true;
+  D.periods[k1].items.find(i => i.plan === 'stocks_isa').amount = 1500;
+  C.applyPlanTransfers(D);
+  assert.strictEqual(mv(k1).stocks_isa, 1500);
+  // turned off: unpaid transfers go
+  D.settings.plan.add_transfers = false; C.applyPlanTransfers(D);
+  assert.deepStrictEqual(mv(k2), {});
+});

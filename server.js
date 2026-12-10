@@ -133,6 +133,7 @@ function mutate(fn) {
     const cur = JSON.parse(raw);
     const data = JSON.parse(JSON.stringify(cur.data));
     const result = await fn(data);
+    try { CORE.applyPlanTransfers(data); } catch (e) { console.log('Payday transfers:', e.message); }
     const next = { rev: cur.rev + 1, data, savedAt: new Date().toISOString() };
     await writeStore(next, raw);
     return result;

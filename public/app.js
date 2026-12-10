@@ -135,7 +135,7 @@ async function load() {
   setSync(j.savedAt ? 'Saved ' + new Date(j.savedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : 'Loaded');
 }
 let EDITS = 0;
-function commit() { EDITS++; projCache.clear(); dirty = true; render(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); setSync('Saving…'); }
+function commit() { try { Core.applyPlanTransfers(D); } catch (e) { console.warn(e); } EDITS++; projCache.clear(); BALS = null; dirty = true; render(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); setSync('Saving…'); }
 async function save() {
   if (saving) { saveTimer = setTimeout(save, 300); return; }
   saving = true;
@@ -268,6 +268,17 @@ function energySettingsSheet() {
     };
   });
 }
+// Estimated balance after each payment: Nationwide (current account) or the Trading 212 spending account
+let BALS = null, BALS_REV = null;
+function balances() { if (!BALS || BALS_REV !== REV) { try { BALS = Core.projectAccounts(D) || { balances: {} }; } catch (e) { console.warn(e); BALS = { balances: {} }; } BALS_REV = REV; } return BALS; }
+const shortAcct = (n) => !n ? '' : /trading\s*212|t212/i.test(n) ? 'T212' : n.split(/\s+/)[0];
+function balLine(i, k) {
+  if (i.paid) return '';
+  const P = balances(), b = P.balances[i.plan ? `plan:${k}:${i.plan}` : i.id]; if (!b) return '';
+  const name = shortAcct(b.acct === 'invest' ? P.accounts.invest : P.accounts.current);
+  const tip = b.acct === 'invest' ? 'Estimated Trading 212 Invest balance after this — before any card spending' : 'Estimated balance after this payment';
+  return `<div class="bal num ${b.after < 0 ? 'neg' : ''}" title="${tip}">${esc(name)} ${money(b.after)}</div>`;
+}
 // Under a debt payment: what's left on that debt once it's paid
 function debtLeft(i) {
   if (i.kind !== 'out') return '';
@@ -279,11 +290,11 @@ function debtLeft(i) {
 function itemRow(i, k) {
   const p = payee(i.payee);
   const desc = [fmtDate(i.date), p.category, i.est ? energyLine(i.est) : '', i.note].filter(Boolean).map(esc).join(' · ');
-  const badge = i.planned != null && Math.abs(i.planned - i.amount) >= 0.01 ? `<span class="badge est" title="Planned ${money(i.planned, { pence: true })}">${i.amount > i.planned ? '▲' : '▼'} ${money(Math.abs(i.amount - i.planned), { pence: true })}</span>` : i.unplanned ? '<span class="badge est" title="Found on your bank statement">Unplanned</span>' : i.est && !i.paid ? (i.manual ? `<span class="badge" title="Home Assistant estimate ${money(i.est.total, { pence: true })}">Est. ${money(i.est.total)}</span>` : `<span class="badge est" title="From Home Assistant — updates hourly">${i.est.method === 'actual' ? 'Usage' : 'Estimate'}</span>`) : i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
+  const badge = i.planned != null && Math.abs(i.planned - i.amount) >= 0.01 ? `<span class="badge est" title="Planned ${money(i.planned, { pence: true })}">${i.amount > i.planned ? '▲' : '▼'} ${money(Math.abs(i.amount - i.planned), { pence: true })}</span>` : i.unplanned ? '<span class="badge est" title="Found on your bank statement">Unplanned</span>' : i.est && !i.paid ? (i.manual ? `<span class="badge" title="Home Assistant estimate ${money(i.est.total, { pence: true })}">Est. ${money(i.est.total)}</span>` : `<span class="badge est" title="From Home Assistant — updates hourly">${i.est.method === 'actual' ? 'Usage' : 'Estimate'}</span>`) : i.plan && !i.paid ? '<span class="badge est" title="From the payday plan — updates as bills change until you tick it">Payday plan</span>' : i.payee === 'SALARY' && i.kind === 'in' ? (i.verified ? '<span class="badge ok" title="Matches your payslip">✓ Payslip</span>' : '<span class="badge est" title="Planned figure — upload the payslip to verify">Estimated</span>') : '';
   return `<div class="item ${i.paid ? 'paid' : ''}" data-act="edit-item" data-k="${k}" data-id="${i.id}">
     ${logo(p)}<div class="meta"><div class="name">${esc(itemName(i))} ${badge}</div><div class="desc">${desc}</div>${debtLeft(i)}</div>
     ${i.paid ? `<span class="stamp ${i.kind === 'in' ? 'in' : ''}">${i.kind === 'in' ? 'Received' : 'Paid'}</span>` : ''}
-    <div class="amt num ${i.kind === 'in' ? 'pos' : ''}">${i.kind === 'in' ? '+' : ''}${money(i.amount)}</div>
+    <div class="amtcol"><div class="amt num ${i.kind === 'in' ? 'pos' : ''}">${i.kind === 'in' ? '+' : i.kind === 'move' ? '→ ' : ''}${money(i.amount)}</div>${balLine(i, k)}</div>
     <button class="check ${i.paid ? 'on' : ''}" data-act="toggle-paid" data-k="${k}" data-id="${i.id}" aria-label="${i.kind === 'in' ? 'Received' : 'Paid'}"><svg viewBox="0 0 24 24"><path d="M4 13.5c2 1.2 3.6 3 4.8 5.2C11.5 12 15.2 7 21 3"/></svg></button>
   </div>`;
 }
@@ -297,7 +308,8 @@ function vMonth() {
   const chips = yearKeys(ky).map(kk => { const t = periodTotals(kk); return `<button class="chip ${kk === k ? 'on' : ''} ${kk === cur ? 'now' : ''}" data-act="goto" data-k="${kk}"><b>${keyLabel(kk)} ${kk.slice(2, 4)}</b><small class="num">${money(Math.round(t.left))}</small></button>`; }).join('');
   const yi = ys.indexOf(ky);
   const ySwitch = `<div class="tabyears"><button class="btn sm ghost" data-act="month-year" data-y="${ys[yi - 1] ?? ''}" ${yi > 0 ? '' : 'disabled'} aria-label="Previous year">‹</button><div class="seg">${ys.map(y => `<button data-act="month-year" data-y="${y}" class="${y === ky ? 'on' : ''}">${y}</button>`).join('')}</div><button class="btn sm ghost" data-act="month-year" data-y="${ys[yi + 1] ?? ''}" ${yi < ys.length - 1 ? '' : 'disabled'} aria-label="Next year">›</button></div>`;
-  const items = [...p.items].sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'in' ? -1 : 1));
+  const rank = (i) => i.kind === 'in' ? 0 : i.kind === 'move' ? 2 + ['invest', 'cash_isa', 'stocks_isa'].indexOf(i.plan) / 10 : 1;
+  const items = [...p.items].sort((a, b) => a.date.localeCompare(b.date) || rank(a) - rank(b) || (a.kind === 'in' ? b.amount - a.amount : a.amount - b.amount));
   let list = '', last = '';
   for (const i of items) {
     if (i.date !== last) {
@@ -316,7 +328,7 @@ function vMonth() {
   <div class="grid g3">
     <div class="card stat"><div class="label">In</div><div class="value num pos">${money(T.inc)}</div><div class="hint">${(() => { const sal = p.items.filter(i => i.payee === 'SALARY' && i.kind === 'in'); const nxt = sal.filter(i => !i.paid && daysUntil(i.date) >= 0).map(i => daysUntil(i.date)).sort((a, b) => a - b)[0]; const v = !sal.length ? '' : sal.every(i => i.verified) ? '✓ Salary verified' : 'Salary estimated'; return [nxt != null ? `<b>Payday ${whenLabel(nxt)}</b>` : '', v].filter(Boolean).join(' · '); })()}</div></div>
     <div class="card stat"><div class="label">Out</div><div class="value num">${money(T.out)}</div><div class="bar" style="margin-top:10px"><i style="width:${T.out ? T.paidOut / T.out * 100 : 0}%"></i></div><div class="hint">${money(T.paidOut)} paid · ${money(T.toPay)} to go</div></div>
-    <div class="card stat hero"><div class="label">Left over</div><div class="value num ${T.left >= 0 ? 'pos' : 'neg'}">${money(T.left)}</div></div>
+    <div class="card stat hero"><div class="label">Left over</div><div class="value num ${T.left >= 0 ? 'pos' : 'neg'}">${money(T.left)}</div>${(() => { const mv = sum(p.items.filter(i => i.kind === 'move').map(i => i.amount)); return mv ? `<div class="hint">${money(mv)} to savings on payday</div>` : ''; })()}</div>
   </div>
   <h2>Payments</h2>
   <div class="list">${list || '<div class="empty">No items yet — tap “Add missing bills” to fill from your recurring bills.</div>'}</div>
@@ -1245,7 +1257,7 @@ function editItem(k, id) {
     ${payeeFields(py)}
     ${id && it.kind === 'out' && it.payee === Core.energySettings(D).payee && D.energy?.days ? energyPanel(it) : ''}
     <div class="frow">${F('Amount (£)', `<input name="amount" type="number" step="0.01" inputmode="decimal" value="${esc(it.amount)}">`)}${F('Date', `<input name="date" type="date" value="${esc(it.date)}">`)}</div>
-    <div class="frow">${F('Type', `<select name="kind"><option value="out" ${it.kind === 'out' ? 'selected' : ''}>Money out</option><option value="in" ${it.kind === 'in' ? 'selected' : ''}>Money in</option></select>`)}${F('Note', `<input name="note" value="${esc(it.note || '')}" placeholder="optional">`)}</div>
+    <div class="frow">${F('Type', `<select name="kind"><option value="out" ${it.kind === 'out' ? 'selected' : ''}>Money out</option><option value="in" ${it.kind === 'in' ? 'selected' : ''}>Money in</option><option value="move" ${it.kind === 'move' ? 'selected' : ''}>Transfer to savings</option></select>`)}${F('Note', `<input name="note" value="${esc(it.note || '')}" placeholder="optional">`)}</div>
     <label class="toggle"><input type="checkbox" name="paid" ${it.paid ? 'checked' : ''}> ${it.kind === 'in' ? 'Received' : 'Paid'}</label>
     <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`,
   (el) => {
@@ -1257,6 +1269,7 @@ function editItem(k, id) {
       if (a === 'energy-settings') { e.preventDefault(); closeSheet(); return energySettingsSheet(); }
       if (a === 'use-est') { e.preventDefault(); delete it.manual; Core.applyEnergyEstimates(D); closeSheet(); commit(); return toast(`Back on the estimate: ${money(it.amount, { pence: true })}`); }
       if (it.est && Math.abs((+val('amount') || 0) - it.amount) > 0.004) it.manual = true;
+      if (it.plan && !it.paid && Math.abs((+val('amount') || 0) - it.amount) > 0.004) toast('Payday plan amounts are recalculated until ticked — tick it once you’ve moved the money');
       if (it.verified && Math.abs((+val('amount') || 0) - it.amount) > 0.004) it.verified = false;
       it.payee = resolvePayee('payee', val('kind')); it.amount = +val('amount') || 0; it.date = val('date') || it.date; it.kind = val('kind'); it.note = val('note').trim();
       it.paid = sheet.querySelector('[name=paid]').checked;

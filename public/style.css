@@ -362,3 +362,6 @@ body.locked main::before { display: none; }
 .desc.debt-left { margin-top: 2px; white-space: normal; color: var(--ink-2); }
 .desc.debt-left b { color: var(--ink); font-weight: 600; }
 .desc.debt-left.warn { color: var(--out); }
+.amtcol { text-align: right; min-width: 0; }
+.amtcol .bal { font-size: 11.5px; color: var(--ink-3, #8a8578); margin-top: 2px; white-space: nowrap; }
+.amtcol .bal.neg { color: var(--out); font-weight: 600; }

@@ -112,6 +112,12 @@ Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an
 - Transactions are remembered, so importing an overlapping statement doesn't double up.
 - When you confirm a match, the bank's description is learned for that payee.
 
+## Balances and payday transfers
+
+Each unpaid payment in a month shows the estimated balance left after it: **Nationwide** (or whatever your current account is called) for bills paid from it, **T212** for ones paid from the Trading 212 spending account. The T212 figure doesn't include card spending.
+
+Every payday from the next one on also gets the payday plan's transfers as payments: a top-up for the spending account, the Cash ISA while the emergency fund is short, and the Stocks ISA. They're worked out from the current account's lowest point before the following payday, minus the £1,200 buffer. They update as bills change until you tick them. To make the spending account top-ups realistic, set your typical monthly card spending (Claude: `get_payday_plan` with `invest_spend` and `save`). `add_transfers: false` turns the transfer payments off.
+
 ## Weekends and bank holidays
 
 Recurring bills that land on a weekend or UK bank holiday move to the next working day, and money in (other than salary on payday, which already moves to the working day before) arrives the working day before. Each recurring bill has an **If it falls on a weekend or bank holiday** option — choose **Same day** for anything that always comes out on its date, like many mortgages. Changing the option re-dates unpaid payments, moving them into the right pay period if they cross payday. Payments you've moved by hand are left alone.
