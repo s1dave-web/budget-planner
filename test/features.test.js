@@ -291,3 +291,20 @@ test('payday plan transfers and running balances', () => {
   D.settings.plan.add_transfers = false; C.applyPlanTransfers(D);
   assert.deepStrictEqual(mv(k2), {});
 });
+
+test('card spending from the spending account history', () => {
+  const t = C.today();
+  const D = { settings: { payday: 21, plan: { invest_spend: 300 } }, debts: [], recurring: [], payees: { PRIME: { name: 'Prime', from: 'other' } }, periods: {},
+    savings: { accounts: [{ id: 'inv', name: 'Trading 212 Invest', type: 'invest', balances: [], contributions: [] }] } };
+  const acc = D.savings.accounts[0];
+  assert.deepStrictEqual([C.investSpending(D).method, C.investSpending(D).monthly], ['manual', 300]);
+  // deposits only: median of the last three months
+  let k = t.slice(0, 7); const ms = []; for (let i = 0; i < 3; i++) { k = C.prevKey(k); ms.push(k); }
+  acc.contributions = [[ms[0], 320], [ms[1], 280], [ms[2], 1500]].map(([m, a], i) => ({ id: 'c' + i, date: m + '-22', amount: a, kind: 'personal' }));
+  assert.deepStrictEqual([C.investSpending(D).method, C.investSpending(D).monthly], ['deposits', 320]);
+  // 61 days of balances: paid in 600, value up 40 of which 30 market gain, so 590 spent → about £294 a month
+  acc.balances = [{ date: C.addDays(t, -61), value: 1200, pl: 10 }, { date: t, value: 1240, pl: 40 }];
+  acc.contributions = [{ id: 'd1', date: C.addDays(t, -40), amount: 300, kind: 'personal' }, { id: 'd2', date: C.addDays(t, -10), amount: 300, kind: 'personal' }];
+  const r = C.investSpending(D);
+  assert.strictEqual(r.method, 'balances'); assert.ok(Math.abs(r.monthly - 590 / 61 * 30.44) < 0.02, r.monthly);
+});

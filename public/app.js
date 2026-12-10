@@ -728,6 +728,7 @@ function planSettings() {
     <div class="frow">${F('Keep in the current account (£)', `<input name="keep_current" type="number" step="50" value="${esc(S.keep_current)}">`, 'Never planned below this before the next payday')}${F('Keep in the spending account (£)', `<input name="keep_invest" type="number" step="50" value="${esc(S.keep_invest)}">`)}</div>
     <div class="frow">${F('Spending account', `<select name="invest_account"><option value="">Automatic</option>${opt(S.invest_account, a => !Core.isPension(a))}</select>`)}${F('Emergency fund (months of bills)', `<input name="emergency_months" type="number" step="1" value="${esc(S.emergency_months)}">`, 'The Cash ISA is topped up to this first, then the rest goes to the Stocks ISA')}</div>
     <div class="frow">${F('Cash ISA', `<select name="cash_isa"><option value="">Automatic</option>${opt(S.cash_isa, a => a.type === 'cash_isa')}</select>`)}${F('Stocks ISA', `<select name="stocks_isa"><option value="">Automatic</option>${opt(S.stocks_isa, a => a.type === 'stocks_isa')}</select>`)}</div>
+    ${(() => { const sp = Core.investSpending(D); return `<div class="frow">${F('Card spending a month (£)', `<input name="invest_spend" type="number" step="25" value="${esc(S.invest_spend || '')}" placeholder="e.g. 300">`, sp.method === 'manual' ? 'Used until there are four weeks of Trading 212 balances to work it out from' : `Now worked out automatically: <b>${money(sp.monthly)}</b> a month — ${esc(sp.note.toLowerCase())}. This is only a fallback.`)}<div class="field"><label>&nbsp;</label><label class="toggle"><input type="checkbox" name="add_transfers" ${S.add_transfers !== false ? 'checked' : ''}> Show the transfers as payments on each payday</label></div></div>`; })()}
     <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
     el.onclick = (e) => {
       const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
@@ -735,6 +736,7 @@ function planSettings() {
       const P = (D.settings.plan ||= {});
       for (const k of ['keep_current', 'keep_invest', 'emergency_months']) P[k] = +val(k) || 0;
       for (const k of ['invest_account', 'cash_isa', 'stocks_isa']) P[k] = val(k) || null;
+      P.invest_spend = +val('invest_spend') || 0; P.add_transfers = el.querySelector('[name=add_transfers]').checked;
       closeSheet(); commit();
     };
   });

@@ -116,7 +116,7 @@ Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an
 
 Each unpaid payment in a month shows the estimated balance left after it: **Nationwide** (or whatever your current account is called) for bills paid from it, **T212** for ones paid from the Trading 212 spending account. The T212 figure doesn't include card spending.
 
-Every payday from the next one on also gets the payday plan's transfers as payments: a top-up for the spending account, the Cash ISA while the emergency fund is short, and the Stocks ISA. They're worked out from the current account's lowest point before the following payday, minus the £1,200 buffer. They update as bills change until you tick them. To make the spending account top-ups realistic, set your typical monthly card spending (Claude: `get_payday_plan` with `invest_spend` and `save`). `add_transfers: false` turns the transfer payments off.
+Every payday from the next one on also gets the payday plan's transfers as payments: a top-up for the spending account, the Cash ISA while the emergency fund is short, and the Stocks ISA. They're worked out from the current account's lowest point before the following payday, minus the £1,200 buffer. They update as bills change until you tick them. Future spending-account top-ups allow for your card spending, worked out from the Trading 212 balances and deposits (money in minus the rise in value, less investment gains and planned bills). Until there are four weeks of balances it uses the median monthly deposit, or the fallback in the payday plan settings. `add_transfers: false` turns the transfer payments off.
 
 ## Weekends and bank holidays
 
