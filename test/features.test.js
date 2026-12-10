@@ -301,6 +301,8 @@ test('card spending from the spending account history', () => {
   // deposits only: median of the last three months
   let k = t.slice(0, 7); const ms = []; for (let i = 0; i < 3; i++) { k = C.prevKey(k); ms.push(k); }
   acc.contributions = [[ms[0], 320], [ms[1], 280], [ms[2], 1500]].map(([m, a], i) => ({ id: 'c' + i, date: m + '-22', amount: a, kind: 'personal' }));
+  assert.deepStrictEqual([C.investSpending(D).method, C.investSpending(D).monthly], ['manual', 300]); // your figure wins over deposits
+  D.settings.plan.invest_spend = 0;
   assert.deepStrictEqual([C.investSpending(D).method, C.investSpending(D).monthly], ['deposits', 320]);
   // 61 days of balances: paid in 600, value up 40 of which 30 market gain, so 590 spent → about £294 a month
   acc.balances = [{ date: C.addDays(t, -61), value: 1200, pl: 10 }, { date: t, value: 1240, pl: 40 }];
