@@ -1,8 +1,35 @@
-# Budget Planner
+<p align="center">
+  <img src="public/icon.svg" alt="Budget Planner" width="96">
+</p>
 
-A self-hosted budget planner. It's one small Docker container with no database: your data is a single JSON file in the `budget-data` volume.
+<h1 align="center">Budget Planner</h1>
+
+<p align="center"><b>A self-hosted UK budget planner that works around your payday.</b><br>
+Bills, debts and mortgages, payslips, savings and pensions in one place, on your own server.<br>
+One small Docker container with no database: your data is a single JSON file.</p>
+
+<p align="center">
+  <img alt="Docker image" src="https://img.shields.io/badge/docker-ghcr.io-2496ed?logo=docker&logoColor=white">
+  <img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-yes-2ea44f">
+  <img alt="Made for the UK" src="https://img.shields.io/badge/made%20for-UK%20PAYE-c8102e">
+</p>
+
+<!-- Screenshots: add docs/images/months.png here as a hero, then a 2×2 grid of Bills, Debts, Pay history and Savings. -->
+
+## What it does
+
+- **Months that match your pay**: each month runs from one payday to the next, built from your recurring bills. Tick payments off as they go out.
+- **Debts and mortgages** with daily interest, fixed or tracker rates (Bank of England base rate fetched for you), overpayment what-ifs and push alerts when the rate changes.
+- **Payslips**: drop in PDFs to replace estimated pay with the real figures, see every pay rise and tax-year totals, plus a PAYE take-home calculator.
+- **Savings and pensions**: ISAs, SIPPs and workplace pensions, ISA allowance tracking, retirement projection, net worth, and **Trading 212 sync**.
+- **Current account** balance that moves as bills go out, a **payday plan** for where to move money, and **bank statement import** (CSV or OFX) that matches transactions to bills.
+- **Phone reminders** for bills due, payday and a Sunday summary; **fingerprint sign-in** with passkeys.
+- **Home Assistant** extras: Octopus energy bill estimates and solar payback.
+- **Ask Claude** about your budget through the built-in MCP connector.
 
 > Your budget lives only in the Docker volume. It is never committed to this repo or built into the image.
+
+**Contents:** [Install](#install-with-portainer) · [How it works](#how-it-works) · [Pay history](#pay-history) · [Debts](#debts--mortgages) · [Savings](#savings--pensions) · [Current account](#current-account) · [Payday plan](#payday-plan) · [Statement import](#bank-statement-import) · [Reminders](#reminders-phone-notifications) · [Connect Claude](#connect-claude-mcp) · [Backups](#data--backups) · [Env vars](#env-vars)
 
 ## Install with Portainer
 
