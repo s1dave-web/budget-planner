@@ -14,7 +14,28 @@ One small Docker container with no database: your data is a single JSON file.</p
   <img alt="Made for the UK" src="https://img.shields.io/badge/made%20for-UK%20PAYE-c8102e">
 </p>
 
-<!-- Screenshots: add docs/images/months.png here as a hero, then a 2×2 grid of Bills, Debts, Pay history and Savings. -->
+<p align="center"><img src="docs/images/months.png" alt="A pay period from 25 Nov to 23 Dec: money in, money out and what's left over, with bills ticked off as paid" width="100%"></p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/debts.png" alt="Debts page: a mortgage and a car loan with balances today, payoff dates and a tracker rate change"></td>
+    <td width="50%"><img src="docs/images/pay.png" alt="Pay history: basic salary, pay growth, a month-by-month chart with pay rises marked, and tax-year totals"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Debts</b>: daily interest, payoff dates, fixed and tracker rates</sub></td>
+    <td align="center"><sub><b>Pay history</b>: every pay rise and tax year, from your payslips</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/savings.png" alt="Savings page: pensions, ISAs, net worth, ISA allowance and fund split"></td>
+    <td width="50%"><img src="docs/images/bills.png" alt="Recurring bills: monthly and yearly totals, contracts and each bill with its due day"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Savings</b>: pensions, ISAs, allowance and net worth</sub></td>
+    <td align="center"><sub><b>Bills</b>: the recurring templates that fill each month</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>Screenshots use made-up example data.</sub></p>
 
 ## What it does
 
