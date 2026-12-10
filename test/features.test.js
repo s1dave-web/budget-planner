@@ -308,3 +308,18 @@ test('card spending from the spending account history', () => {
   const r = C.investSpending(D);
   assert.strictEqual(r.method, 'balances'); assert.ok(Math.abs(r.monthly - 590 / 61 * 30.44) < 0.02, r.monthly);
 });
+
+test('spending account gets at least £50 on payday, the rest to the Stocks ISA', () => {
+  const t = C.today(), pd = C.addDays(t, 3), k = pd.slice(0, 7) === t.slice(0, 7) ? C.nextKey(t.slice(0, 7)) : pd.slice(0, 7);
+  const D = { settings: { payday: 21 }, debts: [], recurring: [], payees: { SALARY: { name: 'Salary' } },
+    current: { name: 'Nationwide', balance: 1200, date: t, paidIds: [] },
+    savings: { accounts: [{ id: 'inv', name: 'Trading 212 Invest', type: 'invest', balances: [{ date: t, value: 1250 }] },
+      { id: 'stk', name: 'Trading 212 Stocks ISA', type: 'stocks_isa', balances: [{ date: t, value: 5000 }] }] },
+    periods: { [C.prevKey(k)]: { payday: C.addDays(t, -27), items: [] }, [k]: { payday: pd, items: [{ id: 's', date: pd, payee: 'SALARY', amount: 1000, kind: 'in' }] } } };
+  C.applyPlanTransfers(D);
+  const mv = Object.fromEntries(D.periods[k].items.filter(i => i.plan).map(i => [i.plan, i.amount]));
+  assert.deepStrictEqual(mv, { invest: 50, stocks_isa: 950 });
+  const b = C.projectAccounts(D).balances;
+  assert.deepStrictEqual([b[`plan:${k}:invest`].to.after, b[`plan:${k}:stocks_isa`].to.after], [1300, 5950]);
+  assert.strictEqual(C.paydayPlan(D).invest.top_up, 50);
+});

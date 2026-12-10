@@ -277,7 +277,8 @@ function balLine(i, k) {
   const P = balances(), b = P.balances[i.plan ? `plan:${k}:${i.plan}` : i.id]; if (!b) return '';
   const name = shortAcct(b.acct === 'invest' ? P.accounts.invest : P.accounts.current);
   const tip = b.acct === 'invest' ? 'Estimated Trading 212 Invest balance after this — before any card spending' : 'Estimated balance after this payment';
-  return `<div class="bal num ${b.after < 0 ? 'neg' : ''}" title="${tip}">${esc(name)} ${money(b.after)}</div>`;
+  const to = b.to ? `<div class="bal num" title="${b.to.acct === 'invest' ? 'Estimated balance once this lands — before card spending' : 'Estimated value once this lands, not counting market moves'}">${esc(b.to.acct === 'invest' ? 'T212 Invest' : b.to.acct === 'stocks_isa' ? 'Stocks ISA' : 'Cash ISA')} ${money(b.to.after)}</div>` : '';
+  return `<div class="bal num ${b.after < 0 ? 'neg' : ''}" title="${tip}">${esc(name)} ${money(b.after)}</div>${to}`;
 }
 // Under a debt payment: what's left on that debt once it's paid
 function debtLeft(i) {
@@ -726,6 +727,7 @@ function planSettings() {
   const opt = (sel, f) => accs.filter(f).map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
   openSheet(`<h3>Payday plan</h3>
     <div class="frow">${F('Keep in the current account (£)', `<input name="keep_current" type="number" step="50" value="${esc(S.keep_current)}">`, 'Never planned below this before the next payday')}${F('Keep in the spending account (£)', `<input name="keep_invest" type="number" step="50" value="${esc(S.keep_invest)}">`)}</div>
+    <div class="frow">${F('Always send the spending account at least (£)', `<input name="invest_min" type="number" step="10" value="${esc(S.invest_min ?? 50)}">`, 'Even when it’s already at its buffer')}<div></div></div>
     <div class="frow">${F('Spending account', `<select name="invest_account"><option value="">Automatic</option>${opt(S.invest_account, a => !Core.isPension(a))}</select>`)}${F('Emergency fund (months of bills)', `<input name="emergency_months" type="number" step="1" value="${esc(S.emergency_months)}">`, 'The Cash ISA is topped up to this first, then the rest goes to the Stocks ISA')}</div>
     <div class="frow">${F('Cash ISA', `<select name="cash_isa"><option value="">Automatic</option>${opt(S.cash_isa, a => a.type === 'cash_isa')}</select>`)}${F('Stocks ISA', `<select name="stocks_isa"><option value="">Automatic</option>${opt(S.stocks_isa, a => a.type === 'stocks_isa')}</select>`)}</div>
     ${(() => { const sp = Core.investSpending(D); return `<div class="frow">${F('Card spending a month (£)', `<input name="invest_spend" type="number" step="25" value="${esc(S.invest_spend || '')}" placeholder="e.g. 300">`, sp.method === 'manual' ? 'Used until there are four weeks of Trading 212 balances to work it out from' : `Now worked out automatically: <b>${money(sp.monthly)}</b> a month — ${esc(sp.note.toLowerCase())}. This is only a fallback.`)}<div class="field"><label>&nbsp;</label><label class="toggle"><input type="checkbox" name="add_transfers" ${S.add_transfers !== false ? 'checked' : ''}> Show the transfers as payments on each payday</label></div></div>`; })()}
@@ -734,7 +736,7 @@ function planSettings() {
       const s = e.target.closest('[data-s]')?.dataset.s; if (!s) return;
       if (s === 'cancel') return closeSheet();
       const P = (D.settings.plan ||= {});
-      for (const k of ['keep_current', 'keep_invest', 'emergency_months']) P[k] = +val(k) || 0;
+      for (const k of ['keep_current', 'keep_invest', 'emergency_months', 'invest_min']) P[k] = +val(k) || 0;
       for (const k of ['invest_account', 'cash_isa', 'stocks_isa']) P[k] = val(k) || null;
       P.invest_spend = +val('invest_spend') || 0; P.add_transfers = el.querySelector('[name=add_transfers]').checked;
       closeSheet(); commit();
