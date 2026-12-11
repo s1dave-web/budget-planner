@@ -336,3 +336,19 @@ test('current account: pay lands before that day\'s bills when finding the lowes
   assert.strictEqual(ca.lowest.balance, 500);
   assert.strictEqual(ca.after_payday, 2700);
 });
+
+test('changing a bill\'s day moves its unpaid payments', () => {
+  const D = { settings: { payday: 21 }, debts: [], payees: {},
+    recurring: [{ id: 'b', payee: 'BB', amount: 30, freq: 'monthly', day: 23, kind: 'out' }],
+    periods: { '2026-12': { payday: '2026-12-21', items: [{ id: '1', payee: 'BB', amount: 30, kind: 'out', date: '2026-12-23' }] },
+      '2027-01': { payday: '2027-01-22', items: [{ id: '2', payee: 'BB', amount: 30, kind: 'out', date: '2027-01-25' }, { id: '3', payee: 'BB', amount: 30, kind: 'out', date: '2027-01-10', note: 'moved by hand' }] },
+      '2027-02': { payday: '2027-02-23', items: [{ id: '4', payee: 'BB', amount: 30, kind: 'out', date: '2027-02-23', paid: true }] } } };
+  const before = JSON.parse(JSON.stringify(D.recurring[0]));
+  D.recurring[0].day = 27;
+  C.redateRecurring(D, '2026-12', { BB: before });
+  const at = (k, id) => D.periods[k].items.find(i => i.id === id)?.date;
+  assert.strictEqual(at('2026-12', '1'), '2026-12-29'); // 27th is a Sunday, 28th the Boxing Day holiday
+  assert.strictEqual(at('2027-01', '2'), '2027-01-27');
+  assert.strictEqual(at('2027-01', '3'), '2027-01-10');
+  assert.strictEqual(at('2027-02', '4'), '2027-02-23');
+});

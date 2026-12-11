@@ -1284,6 +1284,7 @@ function editItem(k, id) {
 }
 function editRecurring(id) {
   const r = id ? D.recurring.find(x => x.id === id) : { id: uid(), payee: '__new', amount: 0, freq: 'monthly', day: 23, months: [], kind: 'out' };
+  const before = id ? JSON.parse(JSON.stringify(r)) : null;
   const py = r.payee === '__new' ? { name: '', category: 'Other', logo: '' } : payee(r.payee);
   let months = [...(r.months || [])];
   const dayOpts = [['payday', 'Payday'], ['last', 'Last day of month'], ...Array.from({ length: 31 }, (_, i) => [String(i + 1), ordinal(i + 1)])].map(([v, l]) => `<option value="${v}" ${String(r.day) === v ? 'selected' : ''}>${l}</option>`).join('');
@@ -1325,8 +1326,8 @@ function editRecurring(id) {
         if (id) for (const it of D.periods[k].items) { if (it.payee === oldPayee && !it.paid) { it.payee = r.payee; it.amount = Core.recurringAmount(r, it.date); } }
         else { const add = recurringFor(k).filter(i => i.payee === r.payee); D.periods[k].items.push(...add); }
       }
-      const moved = id && (prop || ruleChanged) ? Core.redateRecurring(D).filter(m => m.payee === r.payee) : [];
-      closeSheet(); commit(); if (moved.length) toast(`Moved ${moved.length} payment${moved.length === 1 ? '' : 's'} to fit the working-day rule`);
+      const moved = id && (prop || ruleChanged) ? Core.redateRecurring(D, Core.currentKey(D), prop ? { [r.payee]: before } : {}).filter(m => m.payee === r.payee) : [];
+      closeSheet(); commit(); if (moved.length) toast(`Moved ${moved.length} payment${moved.length === 1 ? '' : 's'} to the new date`);
     };
   });
 }
