@@ -369,19 +369,26 @@ function vBills() {
 }
 
 // ---- debts
+// The next planned payment on a debt (its linked payee), else its usual monthly payment
+function debtNextPay(d) {
+  const t = today();
+  const it = d.payee ? keys().flatMap(k => D.periods[k].items).filter(i => i.payee === d.payee && i.kind === 'out' && !i.paid && i.date >= t).sort((a, b) => a.date.localeCompare(b.date))[0] : null;
+  return it ? { amount: +it.amount, date: it.date } : { amount: Core.paymentOn(d, t), date: null };
+}
 function vDebts() {
   const S = D.debts.map(d => ({ d, ...debtStats(d) }));
   const now = sum(S.map(s => s.now)), end = sum(S.map(s => s.endOf(year)));
   const free = S.length && S.every(s => s.full.payoff) ? S.map(s => s.full.payoff).sort().pop() : null;
+  const live = S.filter(s => s.now > 0.005), monthly = sum(live.map(s => debtNextPay(s.d).amount));
   const bs = baseSeries(), bNow = bs[bs.length - 1];
   const cards = S.map(({ d, full, now, accrued, rateNow, next, sched, expected, monthsToGo }) => {
     const p = { name: d.name, logo: d.logo || payee(d.payee).logo, category: 'Debt' };
     const start = +d.balance || 0, done = start ? 1 - now / start : 1;
     const rateTxt = (r) => r.entry && r.entry.margin != null && r.entry.margin !== '' ? `${r.apr}% <span class="sub">(base ${r.base}% + ${r.entry.margin}%)</span>` : `${r.apr}%`;
-    const pay = Core.paymentOn(d, today());
     return `<div class="card debt" data-act="edit-debt" data-id="${esc(d.id)}" style="cursor:pointer">
-      <div class="top">${logo(p, 'lg')}<div style="flex:1;min-width:0"><b>${esc(d.name)}</b><div class="sub">${rateNow.apr ? rateTxt(rateNow) + ' now' : 'Interest free'} · ${money(pay, { pence: pay % 1 > 0 })}/mo${d.payee ? ' · tracks ' + esc(payee(d.payee).name) : ''}</div></div>
+      <div class="top">${logo(p, 'lg')}<div style="flex:1;min-width:0"><b>${esc(d.name)}</b><div class="sub">${rateNow.apr ? rateTxt(rateNow) + ' now' : 'Interest free'}${d.payee ? ' · tracks ' + esc(payee(d.payee).name) : ''}</div></div>
         <div style="text-align:right"><div class="value num" style="font:600 24px var(--serif)">${money(now, { pence: rateNow.apr > 0 })}</div><div class="sub">${d.balanceDate ? 'today' : 'now'}${accrued > 0.005 ? ` · incl. ${money(accrued, { pence: true })} interest` : ''}</div></div></div>
+      ${payStrip(d, now, next)}
       ${progPart(d, done)}
       ${freePart(d)}
       ${next ? `<div class="note-hand" style="margin-top:10px;font-size:18px">From ${dLabel(next.from)}: ${next.tracker != null ? `tracker base + ${next.tracker}% → <b>${next.apr}%</b>` : `<b>${next.apr}%</b> fixed`}${next.payment ? `, ${money(next.payment, { pence: true })}/mo` : ''}${next.note ? ` · ${esc(next.note)}` : ''}</div>` : ''}
@@ -399,13 +406,21 @@ function vDebts() {
   }).join('');
   return `
   <div class="head"><div><h1>Debts</h1><div class="sub">Interest is worked out daily and added at month end; balances drop as you tick payments off. Bank of England base rate <b>${bNow ? bNow.rate + '%' : '—'}</b>${bNow ? ` since ${dLabel(bNow.from)}` : ''}${BASE.live ? '' : ' <span title="Live feed unavailable — using saved rates">(saved)</span>'}.</div></div><div class="row-btns">${yearSeg()}<button class="btn primary" data-act="add-debt">＋ Add debt</button></div></div>
-  <div class="grid g3">
+  <div class="grid g4">
+    <div class="card stat"><div class="label">Monthly payments</div><div class="value num">${money(monthly, { pence: monthly % 1 > 0 })}</div><div class="hint">across ${live.length} debt${live.length === 1 ? '' : 's'}</div></div>
     <div class="card stat"><div class="label">Owed today</div><div class="value num">${money(Math.round(now))}</div></div>
     <div class="card stat"><div class="label">End of ${year}</div><div class="value num pos">${money(Math.round(end))}</div><div class="hint">${money(Math.round(now - end))} cleared</div></div>
     <div class="card stat hero"><div class="label">Debt free</div><div class="value">${free ? mLabel(free) : '—'}</div></div>
   </div>
   <div class="grid g2" style="margin-top:16px">${cards || '<div class="empty">No debts 🎉</div>'}</div>
   ${solarPart()}`;
+}
+// Monthly payment, front and centre: amount, next due date, and any change coming with a new rate
+function payStrip(d, now, next) {
+  if (now <= 0.005) return `<div class="pay-strip done"><span class="k">Monthly payment</span><b>Paid off 🎉</b></div>`;
+  const n = debtNextPay(d), pm = (v) => money(v, { pence: v % 1 > 0 });
+  const change = next && next.payment && Math.abs(next.payment - n.amount) > 0.005 ? `<div class="pay-change">${pm(next.payment)}/mo from ${dLabel(next.from)}</div>` : '';
+  return `<div class="pay-strip"><div><span class="k">Monthly payment</span>${n.date ? `<span class="due">next on ${dLabel(n.date)}</span>` : ''}</div><div style="text-align:right"><b class="num">${pm(n.amount)}</b>${change}</div></div>`;
 }
 // Progress: paid off since it was taken out (needs the original amount), and time through the term
 function progPart(d, done) {
