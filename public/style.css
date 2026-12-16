@@ -378,3 +378,10 @@ body.locked main::before { display: none; }
 .free-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-3); }
 .free-msg { font-size: 13.5px; margin-top: 6px; color: var(--ink-2); }
 .free-msg b { color: var(--ink); font-weight: 600; } .free-msg b.neg { color: var(--out); }
+
+/* paid-off and time-through-term bars on debt cards */
+.prog { margin-top: 14px; }
+.prog-row { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; color: var(--ink-2); margin-bottom: 5px; }
+.prog-row b { color: var(--ink); font-weight: 600; }
+.bar.time > i { background: var(--ink-3); }
+.prog-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-3); margin-top: 3px; }

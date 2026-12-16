@@ -382,7 +382,7 @@ function vDebts() {
     return `<div class="card debt" data-act="edit-debt" data-id="${esc(d.id)}" style="cursor:pointer">
       <div class="top">${logo(p, 'lg')}<div style="flex:1;min-width:0"><b>${esc(d.name)}</b><div class="sub">${rateNow.apr ? rateTxt(rateNow) + ' now' : 'Interest free'} · ${money(pay, { pence: pay % 1 > 0 })}/mo${d.payee ? ' · tracks ' + esc(payee(d.payee).name) : ''}</div></div>
         <div style="text-align:right"><div class="value num" style="font:600 24px var(--serif)">${money(now, { pence: rateNow.apr > 0 })}</div><div class="sub">${d.balanceDate ? 'today' : 'now'}${accrued > 0.005 ? ` · incl. ${money(accrued, { pence: true })} interest` : ''}</div></div></div>
-      <div class="bar" style="margin-top:14px"><i style="width:${Math.max(0, Math.min(100, done * 100))}%"></i></div>
+      ${progPart(d, done)}
       ${freePart(d)}
       ${next ? `<div class="note-hand" style="margin-top:10px;font-size:18px">From ${dLabel(next.from)}: ${next.tracker != null ? `tracker base + ${next.tracker}% → <b>${next.apr}%</b>` : `<b>${next.apr}%</b> fixed`}${next.payment ? `, ${money(next.payment, { pence: true })}/mo` : ''}${next.note ? ` · ${esc(next.note)}` : ''}</div>` : ''}
       <div class="kv">
@@ -406,6 +406,18 @@ function vDebts() {
   </div>
   <div class="grid g2" style="margin-top:16px">${cards || '<div class="empty">No debts 🎉</div>'}</div>
   ${solarPart()}`;
+}
+// Progress: paid off since it was taken out (needs the original amount), and time through the term
+function progPart(d, done) {
+  const g = Core.debtProgress(d, debtStats(d));
+  if (!g) return `<div class="bar" style="margin-top:14px" title="Add the amount originally borrowed to show real progress"><i style="width:${Math.max(0, Math.min(100, done * 100))}%"></i></div>`;
+  const yrs = (y) => { const w = Math.floor(y), m = Math.round((y - w) * 12); return m === 12 ? `${w + 1} yrs` : `${w} yr${w === 1 ? '' : 's'}${m ? ` ${m} mo` : ''}`; };
+  return `<div class="prog">
+    <div class="prog-row"><span><b>${money(Math.round(g.paid))}</b> of ${money(Math.round(g.original))} paid off</span><b>${Math.round(g.pct)}%</b></div>
+    <div class="bar"><i style="width:${g.pct}%"></i></div>
+    ${g.time_pct != null ? `<div class="prog-row" style="margin-top:8px"><span>${yrs(g.years_in)} into ${g.end_is_term ? 'a' : 'an expected'} ${yrs(g.years_total)} ${g.end_is_term ? 'term' : 'payoff'}</span><b>${Math.round(g.time_pct)}%</b></div>
+    <div class="bar time"><i style="width:${g.time_pct}%"></i></div>
+    <div class="prog-axis"><span>${mLabel(g.start)}</span><span>${mLabel(g.end)}</span></div>` : ''}</div>`;
 }
 // 0% deal timeline: from the balance date to when interest starts, filled up to the day it's cleared
 function freePart(d) {
@@ -1376,6 +1388,7 @@ function editDebt(id) {
     <div class="frow">${F('Linked payments', `<select name="payee">${opts}</select>`, 'Ticked payments to this payee reduce the balance')}${F('Term ends', `<input name="termEnd" type="date" value="${esc(d.termEnd || '')}">`, 'Optional — shows the expected payment')}</div>
     <div class="field"><label>Rate changes <span style="text-transform:none;font-weight:500">— trackers follow the Bank of England base rate</span></label><div id="rate-rows">${rateRows()}</div>
       <button type="button" class="btn sm" data-radd>＋ Add rate change</button></div>
+    <div class="frow">${F('Originally borrowed (£)', `<input name="original" type="number" step="0.01" value="${esc(d.original || '')}">`, 'Optional — shows how much you’ve paid off')}${F('Taken out on', `<input name="startDate" type="date" value="${esc(d.startDate || '')}">`, 'Optional — shows time through the term')}</div>
     <div class="frow">${F('Months left (your note)', `<input name="months" type="number" value="${esc(d.months)}">`)}<div></div></div>
     <div class="sheet-actions">${id ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
     const readRates = () => { $$('#rate-rows [data-ri]', el).forEach(row => { const r = rates[+row.dataset.ri], g = (f) => row.querySelector(`[data-rf="${f}"]`).value; r.from = g('from'); const v = g('rate') === '' ? null : +g('rate'); if (g('type') === 'tracker') { r.margin = v ?? 0; delete r.apr; if (r.nextMonth == null) r.nextMonth = true; } else { r.apr = v ?? 0; delete r.margin; delete r.nextMonth; } r.payment = +g('payment') || undefined; }); };
@@ -1388,7 +1401,7 @@ function editDebt(id) {
       if (a === 'cancel') return closeSheet();
       if (a === 'del') { if (confirm('Delete this debt?')) { D.debts = D.debts.filter(x => x.id !== id); closeSheet(); commit(); } return; }
       readRates();
-      Object.assign(d, { name: val('name').trim() || 'Debt', logo: cleanLogo(val('logo')), balance: +val('balance') || 0, balanceDate: val('balanceDate') || today(), apr: +val('apr') || 0, payment: +val('payment') || 0, payee: val('payee'), months: val('months') ? +val('months') : '', termEnd: val('termEnd') || undefined,
+      Object.assign(d, { name: val('name').trim() || 'Debt', logo: cleanLogo(val('logo')), balance: +val('balance') || 0, balanceDate: val('balanceDate') || today(), apr: +val('apr') || 0, payment: +val('payment') || 0, payee: val('payee'), months: val('months') ? +val('months') : '', termEnd: val('termEnd') || undefined, original: +val('original') > 0 ? +val('original') : undefined, startDate: val('startDate') || undefined,
         rates: rates.filter(r => r.from).sort((x, y) => x.from.localeCompare(y.from)) });
       delete d.asOf;
       if (!id) D.debts.push(d);
