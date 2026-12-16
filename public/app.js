@@ -383,6 +383,7 @@ function vDebts() {
       <div class="top">${logo(p, 'lg')}<div style="flex:1;min-width:0"><b>${esc(d.name)}</b><div class="sub">${rateNow.apr ? rateTxt(rateNow) + ' now' : 'Interest free'} · ${money(pay, { pence: pay % 1 > 0 })}/mo${d.payee ? ' · tracks ' + esc(payee(d.payee).name) : ''}</div></div>
         <div style="text-align:right"><div class="value num" style="font:600 24px var(--serif)">${money(now, { pence: rateNow.apr > 0 })}</div><div class="sub">${d.balanceDate ? 'today' : 'now'}${accrued > 0.005 ? ` · incl. ${money(accrued, { pence: true })} interest` : ''}</div></div></div>
       <div class="bar" style="margin-top:14px"><i style="width:${Math.max(0, Math.min(100, done * 100))}%"></i></div>
+      ${freePart(d)}
       ${next ? `<div class="note-hand" style="margin-top:10px;font-size:18px">From ${dLabel(next.from)}: ${next.tracker != null ? `tracker base + ${next.tracker}% → <b>${next.apr}%</b>` : `<b>${next.apr}%</b> fixed`}${next.payment ? `, ${money(next.payment, { pence: true })}/mo` : ''}${next.note ? ` · ${esc(next.note)}` : ''}</div>` : ''}
       <div class="kv">
         <div><div class="k">Paid off by</div><div class="v">${full.payoff ? mLabel(full.payoff) : '<span class="neg">Never at this rate</span>'}</div></div>
@@ -405,6 +406,21 @@ function vDebts() {
   </div>
   <div class="grid g2" style="margin-top:16px">${cards || '<div class="empty">No debts 🎉</div>'}</div>
   ${solarPart()}`;
+}
+// 0% deal timeline: from the balance date to when interest starts, filled up to the day it's cleared
+function freePart(d) {
+  const f = Core.interestFree(debtStats(d)); if (!f) return '';
+  const days = (a, b) => (Core.parse(b) - Core.parse(a)) / 864e5, span = Math.max(1, days(f.start, f.ends));
+  const pos = (s) => Math.max(0, Math.min(100, days(f.start, s) / span * 100)).toFixed(1);
+  const spare = f.spare_days >= 14 ? `${Math.floor(f.spare_days / 7)} weeks` : `${f.spare_days} day${f.spare_days === 1 ? '' : 's'}`;
+  const msg = f.clears_in_time
+    ? `Cleared <b>${dLabel(f.payoff)}</b> — ${spare} before ${f.rate_after}% kicks in`
+    : `<b class="neg">${money(f.owed_when_it_ends, { pence: true })}</b> still owing when ${f.rate_after}% kicks in — pay about <b>${money(Math.ceil(f.monthly_needed))}/mo</b> to clear it a month early`;
+  return `<div class="free ${f.clears_in_time ? 'ok' : 'late'}">
+    <div class="free-head"><span>0% until <b>${dLabel(f.ends)}</b></span><span class="st">${f.clears_in_time ? '✓ On track' : '⚠ Won’t clear in time'}</span></div>
+    <div class="free-bar" title="Filled up to the day it’s paid off"><i style="width:${f.clears_in_time ? pos(f.payoff) : 100}%"></i><b class="today" style="left:${pos(today())}%" title="Today"></b></div>
+    <div class="free-axis"><span>${dLabel(f.start)}</span><span>0% ends</span></div>
+    <div class="free-msg">${msg}</div></div>`;
 }
 function spark(pts) {
   if (pts.length < 2) return '';

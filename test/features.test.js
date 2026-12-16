@@ -352,3 +352,14 @@ test('changing a bill\'s day moves its unpaid payments', () => {
   assert.strictEqual(at('2027-01', '3'), '2027-01-10');
   assert.strictEqual(at('2027-02', '4'), '2027-02-23');
 });
+
+test('0% deal: shows whether a debt is cleared before interest starts', () => {
+  const D = budget(), base = [{ from: '2020-01-01', rate: 4 }];
+  const deal = (payment) => ({ id: 'v', name: 'Very', balance: 400, balanceDate: '2026-12-01', apr: 0, payment, rates: [{ from: '2027-06-01', apr: 29.9 }] });
+  const ok = C.interestFree(C.debtProjection(D, deal(80), base), '2026-12-16');
+  assert.strictEqual(ok.ends, '2027-06-01'); assert.strictEqual(ok.clears_in_time, true);
+  assert.ok(ok.payoff < '2027-06-01'); assert.ok(ok.spare_days > 0); assert.strictEqual(ok.owed_when_it_ends, 0);
+  const late = C.interestFree(C.debtProjection(D, deal(20), base), '2026-12-16');
+  assert.strictEqual(late.clears_in_time, false); assert.ok(late.owed_when_it_ends > 200); assert.ok(late.monthly_needed > 20);
+  assert.strictEqual(C.interestFree(C.debtProjection(D, { ...deal(80), apr: 5, rates: [] }, base)), null);
+});

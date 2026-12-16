@@ -365,3 +365,16 @@ body.locked main::before { display: none; }
 .amtcol { text-align: right; min-width: 0; }
 .amtcol .bal { font-size: 11.5px; color: var(--ink-3, #8a8578); margin-top: 2px; white-space: nowrap; }
 .amtcol .bal.neg { color: var(--out); font-weight: 600; }
+
+/* 0% deal timeline on debt cards */
+.free { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--rule); border-radius: 10px; background: var(--paper-2); }
+.free-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--ink-2); }
+.free-head b { color: var(--ink); }
+.free.ok .st { color: var(--in); font-weight: 600; } .free.late .st { color: var(--out); font-weight: 600; }
+.free-bar { position: relative; height: 10px; margin: 8px 0 4px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 99px; }
+.free-bar > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--in); border-radius: 99px; }
+.free.late .free-bar > i { background: var(--out); }
+.free-bar .today { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); transform: translateX(-1px); border-radius: 2px; }
+.free-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-3); }
+.free-msg { font-size: 13.5px; margin-top: 6px; color: var(--ink-2); }
+.free-msg b { color: var(--ink); font-weight: 600; } .free-msg b.neg { color: var(--out); }
