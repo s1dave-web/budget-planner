@@ -373,3 +373,15 @@ test('debt progress: paid off since taken out, and time through the term', () =>
   const noStart = C.debtProgress({ ...d, startDate: undefined }, C.debtProjection(D, d, base));
   assert.ok(noStart.pct > 0); assert.strictEqual(noStart.time_pct, undefined);
 });
+
+test('re-dating doesn\'t mix up a month whose new date lands on the next month\'s old date', () => {
+  // day 1 → 27: Feb 27 2027 is a Saturday so February's moves to Mon 1 Mar — where March's payment already is
+  const D = { settings: { payday: 31 }, debts: [], payees: {}, recurring: [{ id: 'n', payee: 'NCO', amount: 100, freq: 'monthly', day: 1, kind: 'out' }],
+    periods: { '2027-01': { payday: '2027-01-29', items: [{ id: 'f', payee: 'NCO', amount: 100, kind: 'out', date: '2027-02-01' }] },
+      '2027-02': { payday: '2027-02-26', items: [{ id: 'm', payee: 'NCO', amount: 100, kind: 'out', date: '2027-03-01' }] },
+      '2027-03': { payday: '2027-03-31', items: [] } } };
+  const before = JSON.parse(JSON.stringify(D.recurring[0])); D.recurring[0].day = 27;
+  C.redateRecurring(D, '2027-01', { NCO: before });
+  const all = Object.values(D.periods).flatMap(p => p.items).map(i => i.date).sort();
+  assert.deepStrictEqual(all, ['2027-03-01', '2027-03-30']); // Easter Monday 29 Mar → Tue 30
+});
