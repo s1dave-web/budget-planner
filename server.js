@@ -45,10 +45,11 @@ const SECRET = process.env.SESSION_SECRET || (() => {
   return fs.readFileSync(f, 'utf8').trim();
 })();
 const hmac = (s) => crypto.createHmac('sha256', SECRET).update(s).digest('base64url');
-// Session token: "<expiry>[~L].<sig>". The ~L flag means this device asked to be locked with a fingerprint: it then also
-// needs a short-lived unlock cookie (bp_unlock), renewed while the app is in use and gone after LOCK_MINUTES away.
+// Session token: "<expiry>[~L][@user].<sig>". The ~L flag means this device asked to be locked with a fingerprint: it then
+// also needs a short-lived unlock cookie (bp_unlock), renewed while the app is in use and gone after LOCK_MINUTES away.
+// @user is the profile that signed in (none = the owner, as in tokens from before profiles existed).
 const LOCK_MINUTES = Number(process.env.LOCK_MINUTES || 5);
-const makeToken = (lock = false) => { const exp = String(Date.now() + SESSION_DAYS * 864e5) + (lock ? '~L' : ''); return exp + '.' + hmac(exp); };
+const makeToken = (lock = false, user = null) => { const exp = String(Date.now() + SESSION_DAYS * 864e5) + (lock ? '~L' : '') + (user && !profileById(user)?.owner ? '@' + user : ''); return exp + '.' + hmac(exp); };
 const makeUnlock = () => { const exp = 'U' + String(Date.now() + LOCK_MINUTES * 60e3); return exp + '.' + hmac(exp); };
 function tokenInfo(t) {
   if (!t) return null;
@@ -56,8 +57,11 @@ function tokenInfo(t) {
   if (!body || !sig) return null;
   const a = Buffer.from(sig), b = Buffer.from(hmac(body));
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  const exp = Number(body.replace(/^U/, '').replace(/~L$/, ''));
-  return exp > Date.now() ? { exp, lock: body.endsWith('~L'), unlock: body.startsWith('U') } : null;
+  const [head, user] = body.split('@');
+  const exp = Number(head.replace(/^U/, '').replace(/~L$/, ''));
+  const who = user || OWNER();
+  if (!profileById(who)) return null; // profile removed
+  return exp > Date.now() ? { exp, lock: head.endsWith('~L'), unlock: head.startsWith('U'), user: who } : null;
 }
 const validToken = (t) => { const i = tokenInfo(t); return !!i && !i.unlock; };
 const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
@@ -66,12 +70,15 @@ function authState(req) {
   if (!PASSWORD) return 'ok';
   const c = cookies(req), si = tokenInfo(c.bp_session);
   if (!si || si.unlock) return false;
+  if (si.user !== OWNER() && !profileById(si.user)?.pass && !passkeys.list(si.user).length) return false; // their sign-in was removed
   if (!si.lock) return 'ok';
   const ui = tokenInfo(c.bp_unlock);
   return ui && ui.unlock ? 'ok' : 'locked';
 }
-const authed = (req) => authState(req) === 'ok';
-const sessionCookie = (req, lock) => `bp_session=${makeToken(lock)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`;
+const sessionUser = (req) => (!PASSWORD ? OWNER() : (tokenInfo(cookies(req).bp_session)?.user || null));
+// the profile a request is for: the bp_profile cookie if the signed-in person may see it, else their own
+const requestProfile = (req, user) => { const want = cookies(req).bp_profile; return want && canSee(user, want) ? want : (profileById(user)?.owner ? OWNER() : user); };
+const sessionCookie = (req, lock, user) => `bp_session=${makeToken(lock, user)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`;
 const unlockCookie = (req) => `bp_unlock=${makeUnlock()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${LOCK_MINUTES * 60}${isHttps(req) ? '; Secure' : ''}`;
 const isHttps = (req) => (req.headers['x-forwarded-proto'] || '').includes('https');
 const sameHash = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
@@ -114,33 +121,83 @@ function readRaw(req, limit = 1e5) {
   });
 }
 const readForm = async (req) => Object.fromEntries(new URLSearchParams(await readRaw(req)));
-const readStore = async () => JSON.parse(await fsp.readFile(DATA_FILE, 'utf8'));
-let writing = Promise.resolve();
-async function writeStore(store, prevRaw) {
+// ---------- profiles ----------
+// Each profile is a separate budget: the owner's is budget.json (as before profiles existed), others budget-<id>.json.
+// The owner signs in with APP_PASSWORD and sees every profile; anyone else signs in with their own password (or
+// fingerprint) and sees only their own. Which profile a request is for comes from the bp_profile cookie, checked
+// against who is signed in, and is carried through async code with AsyncLocalStorage, so modules that just call
+// readStore()/mutate() work on the right budget without knowing about profiles.
+const { AsyncLocalStorage } = require('async_hooks');
+const ctx = new AsyncLocalStorage();
+const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
+let reg = { profiles: [] };
+try { reg = JSON.parse(fs.readFileSync(PROFILES_FILE, 'utf8')); } catch {}
+if (!reg.profiles.some(p => p.owner)) { reg.profiles.unshift({ id: 'main', name: process.env.OWNER_NAME || 'Me', owner: true, created: new Date().toISOString() }); fs.writeFileSync(PROFILES_FILE, JSON.stringify(reg, null, 1), { mode: 0o600 }); }
+const saveReg = () => fsp.writeFile(PROFILES_FILE, JSON.stringify(reg, null, 1), { mode: 0o600 });
+const OWNER = () => reg.profiles.find(p => p.owner).id;
+const profileById = (id) => reg.profiles.find(p => p.id === id) || null;
+const findProfile = (s) => { const q = String(s || '').trim().toLowerCase(); return reg.profiles.find(p => p.id === q) || reg.profiles.find(p => p.name.toLowerCase() === q) || null; };
+const curProfile = () => (ctx.getStore() && ctx.getStore().profile) || OWNER();
+const runAs = (profile, fn) => ctx.run({ ...(ctx.getStore() || {}), profile }, fn);
+const fileFor = (id) => profileById(id)?.owner ? DATA_FILE : path.join(DATA_DIR, `budget-${id}.json`);
+const backupDirFor = (id) => profileById(id)?.owner ? BACKUP_DIR : path.join(BACKUP_DIR, id);
+const slipDirFor = (id) => profileById(id)?.owner ? SLIP_DIR : path.join(SLIP_DIR, id);
+const canSee = (user, id) => !!profileById(id) && (profileById(user)?.owner || user === id);
+const visibleTo = (user) => reg.profiles.filter(p => canSee(user, p.id));
+// passwords for non-owner profiles: scrypt
+const hashPw = (pw) => { const salt = crypto.randomBytes(16).toString('hex'); return `scrypt$${salt}$${crypto.scryptSync(pw, salt, 32).toString('hex')}`; };
+const checkPw = (pw, h) => { const [, salt, hex] = String(h || '').split('$'); if (!salt || !hex) return false; const a = crypto.scryptSync(pw, salt, 32), b = Buffer.from(hex, 'hex'); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+function emptyBudget() {
+  const seed = JSON.parse(fs.readFileSync(SEED, 'utf8')), C = require('./lib/core');
+  const D = { schema: seed.schema, settings: { ...seed.settings, payday: 23 }, payees: {}, recurring: [], debts: [], periods: {}, pay: seed.pay };
+  const d = new Date(); let k = `${d.getFullYear()}-${C.pad(d.getMonth() + 1)}`;
+  for (let i = 0; i < 13; i++) { D.periods[k] = { payday: C.defaultPayday(D, k), items: [] }; k = C.nextKey(k); }
+  return D;
+}
+async function createProfile(name) {
+  name = String(name || '').trim().slice(0, 40);
+  if (!name) throw new Error('Give the profile a name');
+  if (findProfile(name)) throw new Error(`There’s already a profile called ${name}`);
+  let id = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'profile';
+  for (let n = 2; profileById(id) || id === 'main'; n++) id = `${id.replace(/-\d+$/, '')}-${n}`;
+  const p = { id, name, created: new Date().toISOString() };
+  await fsp.mkdir(path.join(BACKUP_DIR, id), { recursive: true }); await fsp.mkdir(path.join(SLIP_DIR, id), { recursive: true });
+  await fsp.writeFile(path.join(DATA_DIR, `budget-${id}.json`), JSON.stringify({ rev: 1, data: emptyBudget() }));
+  reg.profiles.push(p); await saveReg();
+  return p;
+}
+const profileOut = (p) => ({ id: p.id, name: p.name, owner: !!p.owner, login: p.owner ? !!PASSWORD : !!p.pass, created: p.created });
+
+const readStore = async () => JSON.parse(await fsp.readFile(fileFor(curProfile()), 'utf8'));
+const writingBy = new Map(); // one save queue per profile
+const queue = (id, job) => { const prev = writingBy.get(id) || Promise.resolve(); const next = prev.catch(() => {}).then(job); writingBy.set(id, next.catch(() => {})); return next; };
+async function writeStore(store, prevRaw, id = curProfile()) {
+  const dir = backupDirFor(id); await fsp.mkdir(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  await fsp.writeFile(path.join(BACKUP_DIR, `budget-${stamp}.json`), prevRaw);
-  const files = (await fsp.readdir(BACKUP_DIR)).filter(f => f.endsWith('.json')).sort();
-  for (const f of files.slice(0, Math.max(0, files.length - MAX_BACKUPS))) await fsp.unlink(path.join(BACKUP_DIR, f)).catch(() => {});
-  const tmp = DATA_FILE + '.tmp';
+  await fsp.writeFile(path.join(dir, `budget-${stamp}.json`), prevRaw);
+  const files = (await fsp.readdir(dir)).filter(f => f.endsWith('.json')).sort();
+  for (const f of files.slice(0, Math.max(0, files.length - MAX_BACKUPS))) await fsp.unlink(path.join(dir, f)).catch(() => {});
+  const file = fileFor(id), tmp = file + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify(store));
-  await fsp.rename(tmp, DATA_FILE);
+  await fsp.rename(tmp, file);
 }
 
-// apply a change to the budget as one saved revision (used by the MCP tools)
+// apply a change to the current profile's budget as one saved revision (MCP tools, syncs, reminders)
 function mutate(fn) {
-  const job = writing.then(async () => {
-    const raw = await fsp.readFile(DATA_FILE, 'utf8');
+  const id = curProfile();
+  return queue(id, async () => {
+    const raw = await fsp.readFile(fileFor(id), 'utf8');
     const cur = JSON.parse(raw);
     const data = JSON.parse(JSON.stringify(cur.data));
     const result = await fn(data);
     try { CORE.applyPlanTransfers(data); } catch (e) { console.log('Payday transfers:', e.message); }
     const next = { rev: cur.rev + 1, data, savedAt: new Date().toISOString() };
-    await writeStore(next, raw);
+    await writeStore(next, raw, id);
     return result;
   });
-  writing = job.catch(() => {});
-  return job;
 }
+// run something once for every profile (background jobs)
+async function eachProfile(fn) { for (const p of [...reg.profiles]) await runAs(p.id, () => fn(p)).catch(e => console.log(`[${p.name}]`, e.message)); }
 // ---------- Bank of England base rate (for tracker mortgages) ----------
 const CORE = require('./lib/core');
 const BASE_FILE = path.join(DATA_DIR, 'base-rate.json');
@@ -148,7 +205,8 @@ let baseCache = { series: [], fetchedAt: null, ok: false };
 try { baseCache = JSON.parse(fs.readFileSync(BASE_FILE, 'utf8')); } catch {}
 const BOE_URL = 'https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=01/Jan/2020&Dateto=now&SeriesCodes=IUDBEDR&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N';
 // Push a notification when the Bank of England changes Bank Rate, with what it does to tracker debts.
-async function baseRateAlert(prev, now) {
+async function baseRateAlert(prev, now) { await eachProfile(() => baseRateAlertFor(prev, now)); }
+async function baseRateAlertFor(prev, now) {
   const D = (await readStore()).data;
   if (D.settings?.notify?.baseRate === false || D.settings?.notify?.enabled === false) return;
   const after = baseSeries(D), before = after.filter(s => s.from !== now.from);
@@ -162,7 +220,8 @@ async function baseRateAlert(prev, now) {
     }
   }
   const dir = now.rate < prev.rate ? 'cut' : 'raised';
-  await notifier.sendAll({ title: `Base rate ${dir} to ${now.rate}%`, body: (lines.length ? lines.join('\n') : `Was ${prev.rate}%.`) + (lines.length ? '' : ''), url: '/#debts', tag: 'base-rate' });
+  if (!lines.length && !(D.debts || []).length) return;
+  await notifier.sendProfile(curProfile(), { title: `Base rate ${dir} to ${now.rate}%`, body: (lines.length ? lines.join('\n') : `Was ${prev.rate}%.`) + (lines.length ? '' : ''), url: '/#debts', tag: 'base-rate' });
 }
 async function refreshBaseRate() {
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 20000);
@@ -241,7 +300,7 @@ async function backfillEmployerPension() {
     const found = {};
     for (const s of todo) {
       let f = {};
-      try { f = CORE.parsePayslipItems(await slipItems(await fsp.readFile(path.join(SLIP_DIR, s.id + '.pdf'))), !!s.pensionSacrifice).fields; } catch {}
+      try { f = CORE.parsePayslipItems(await slipItems(await fsp.readFile(path.join(slipDirFor(curProfile()), s.id + '.pdf'))), !!s.pensionSacrifice).fields; } catch {}
       found[s.id] = { employerPension: f.employerPension ?? null, bonus: f.bonus ?? null, holidaySold: f.holidaySold ?? null };
     }
     let ep = 0, bn = 0, hs = 0;
@@ -255,18 +314,21 @@ async function backfillEmployerPension() {
     console.log(`Re-read ${todo.length} stored payslips: ${ep} employer pension figures, ${bn} bonuses, ${hs} holiday-sold lines`);
   } catch (e) { console.error('Payslip re-read failed:', e.message); }
 }
-setTimeout(backfillEmployerPension, 3000).unref();
+setTimeout(() => eachProfile(backfillEmployerPension), 3000).unref();
 
 const { createT212 } = require('./lib/t212');
 const { createSolarHA } = require('./lib/solarha');
-const t212 = createT212({ dataDir: DATA_DIR, mutate });
+const t212 = createT212({ dataDir: DATA_DIR, mutate, runAs, owner: OWNER });
 const solarHA = createSolarHA({ dataDir: DATA_DIR, mutate });
-t212.start(); solarHA.start(async () => (await readStore()).data);
-const mcp = createMcp({ read: readStore, mutate, baseInfo, t212, solarHA });
+t212.start(); solarHA.start(async () => runAs(OWNER(), async () => (await readStore()).data));
+const mcp = createMcp({ read: readStore, mutate, baseInfo, t212, solarHA,
+  profiles: { list: () => reg.profiles.map(profileOut), find: findProfile, owner: OWNER, runAs, current: curProfile, create: createProfile,
+    rename: async (which, name) => { const t = findProfile(which); if (!t) throw new Error(`No profile "${which}"`); const n = String(name || '').trim().slice(0, 40); if (!n) throw new Error('Name can’t be empty'); const c = findProfile(n); if (c && c.id !== t.id) throw new Error(`There’s already a profile called ${n}`); t.name = n; await saveReg(); return profileOut(t); } } });
 // One-off: move existing unpaid bills off weekends and bank holidays (after the bank holiday list has loaded)
-setTimeout(() => mutate((D) => { D.settings ||= {}; if (D.settings.workdays) return; const m = CORE.redateRecurring(D); D.settings.workdays = 1; if (m.length) console.log(`Moved ${m.length} payments to working days`); }).catch(e => console.log('Working-day re-date failed:', e.message)), 15000).unref();
+setTimeout(() => eachProfile(() => mutate((D) => { D.settings ||= {}; if (D.settings.workdays) return; const m = CORE.redateRecurring(D); D.settings.workdays = 1; if (m.length) console.log(`Moved ${m.length} payments to working days`); })), 15000).unref();
 const { createNotifier } = require('./lib/notify');
-const notifier = createNotifier({ dataDir: DATA_DIR, readStore, mutate, secret: SECRET, contact: process.env.PUSH_CONTACT });
+const notifier = createNotifier({ dataDir: DATA_DIR, readStore, mutate, secret: SECRET, contact: process.env.PUSH_CONTACT,
+  profiles: { list: () => reg.profiles, owner: OWNER, runAs, current: curProfile, canSee } });
 const oauth = createOAuth({ dataDir: DATA_DIR, secret: SECRET + ':oauth', checkPassword: (p) => !!PASSWORD && typeof p === 'string' && sameHash(p, PASSWORD), redirectHosts: REDIRECT_HOSTS });
 const baseUrl = (req) => PUBLIC_URL || `${(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers['x-forwarded-host'] || req.headers.host}`;
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id' };
@@ -311,7 +373,7 @@ async function getLogo(src) {
 // ---------- routes ----------
 const failed = new Map(); // ip -> count, for slow-down on bad passwords
 const { createPasskeys } = require('./lib/passkey');
-const passkeys = createPasskeys({ dataDir: DATA_DIR });
+const passkeys = createPasskeys({ dataDir: DATA_DIR, owner: OWNER });
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
@@ -357,27 +419,32 @@ async function handle(req, res) {
     return send(res, 200, out, CORS);
   }
 
-  if (p === '/api/session') { const st = authState(req); return send(res, 200, { needLogin: !!PASSWORD, ok: st === 'ok', locked: st === 'locked', passkeys: passkeys.count() }); }
+  if (p === '/api/session') { const st = authState(req), u = st ? sessionUser(req) : null; return send(res, 200, { needLogin: !!PASSWORD, ok: st === 'ok', locked: st === 'locked', passkeys: passkeys.count(), user: u && st === 'ok' ? profileOut(profileById(u)) : null }); }
   // fingerprint sign-in / unlock (no session needed)
   if (p === '/api/passkey/login/options' && req.method === 'POST') { try { return send(res, 200, await passkeys.loginOptions(req)); } catch (e) { return send(res, 400, { error: e.message }); } }
   if (p === '/api/passkey/login/verify' && req.method === 'POST') {
     const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
     const b = await readBody(req, 2e4).catch(() => ({}));
     try {
-      await passkeys.loginVerify(req, b); failed.delete(ip);
+      const r = await passkeys.loginVerify(req, b); failed.delete(ip);
+      const user = profileById(r.user) ? r.user : OWNER();
       const si = tokenInfo(cookies(req).bp_session), lock = si && !si.unlock ? si.lock : !!b.lock;
-      return send(res, 200, { ok: true }, { 'Set-Cookie': [sessionCookie(req, lock), unlockCookie(req)] });
+      return send(res, 200, { ok: true, user: profileOut(profileById(user)) }, { 'Set-Cookie': [sessionCookie(req, lock, user), unlockCookie(req)] });
     } catch (e) { const n = (failed.get(ip) || 0) + 1; failed.set(ip, n); await new Promise(r => setTimeout(r, Math.min(10000, 500 * n))); return send(res, 401, { error: e.message }); }
   }
 
   if (p === '/api/login' && req.method === 'POST') {
     const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
     const body = await readBody(req, 1e4).catch(() => ({}));
-    if (PASSWORD && typeof body.password === 'string' && sameHash(body.password, PASSWORD)) {
+    // the password says who you are: the owner's APP_PASSWORD, or one set for another profile
+    const pw = typeof body.password === 'string' ? body.password : '';
+    const user = !PASSWORD || !pw ? null : sameHash(pw, PASSWORD) ? OWNER() : (reg.profiles.find(x => !x.owner && x.pass && checkPw(pw, x.pass)) || {}).id;
+    if (user) {
       failed.delete(ip);
       // a password sign-in on a device that had the fingerprint lock keeps it (and counts as unlocked)
       const si = tokenInfo(cookies(req).bp_session), lock = !!(si && !si.unlock && si.lock) || !!body.lock;
-      return send(res, 200, { ok: true }, { 'Set-Cookie': lock ? [sessionCookie(req, true), unlockCookie(req)] : sessionCookie(req, false) });
+      const prof = `bp_profile=${user}; Path=/; SameSite=Lax; Max-Age=31536000${isHttps(req) ? '; Secure' : ''}`;
+      return send(res, 200, { ok: true, user: profileOut(profileById(user)) }, { 'Set-Cookie': lock ? [sessionCookie(req, true, user), unlockCookie(req), prof] : [sessionCookie(req, false, user), prof] });
     }
     const n = (failed.get(ip) || 0) + 1; failed.set(ip, n);
     await new Promise(r => setTimeout(r, Math.min(10000, 500 * n)));
@@ -398,48 +465,95 @@ async function handle(req, res) {
     if (!st) return send(res, 401, { error: 'login required' });
     // keep an unlocked, locked-device session unlocked while it's being used
     if (PASSWORD && tokenInfo(cookies(req).bp_session)?.lock) res.setHeader('Set-Cookie', unlockCookie(req));
-    if (p === '/api/passkeys' && req.method === 'GET') { const si = tokenInfo(cookies(req).bp_session); return send(res, 200, { passkeys: passkeys.list(), lock: !!(si && si.lock), lockMinutes: LOCK_MINUTES }); }
-    if (p === '/api/passkey/register/options' && req.method === 'POST') { try { return send(res, 200, await passkeys.registerOptions(req)); } catch (e) { return send(res, 400, { error: e.message }); } }
-    if (p === '/api/passkey/register/verify' && req.method === 'POST') { const b = await readBody(req, 3e4).catch(() => ({})); try { return send(res, 200, await passkeys.registerVerify(req, b)); } catch (e) { return send(res, 400, { error: e.message }); } }
-    if (p.startsWith('/api/passkey/') && req.method === 'DELETE') { await passkeys.remove(decodeURIComponent(p.slice('/api/passkey/'.length))); return send(res, 200, { ok: true }); }
-    if (p === '/api/lock' && req.method === 'POST') { const b = await readBody(req, 1e3).catch(() => ({})); const on = !!b.on; return send(res, 200, { ok: true, lock: on }, { 'Set-Cookie': on ? [sessionCookie(req, true), unlockCookie(req)] : [sessionCookie(req, false), 'bp_unlock=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'] }); }
+    const user = sessionUser(req), profile = requestProfile(req, user);
+    return ctx.run({ user, profile }, () => api(req, res, url, p, user, profile));
+  }
+  return statics(req, res, url, p);
+}
+
+async function api(req, res, url, p, user, profile) {
+  {
+    const isOwner = !!profileById(user)?.owner, onOwnerProfile = profile === OWNER();
+    // ---- profiles ----
+    if (p === '/api/profiles' && req.method === 'GET') return send(res, 200, { me: profileOut(profileById(user)), current: profile, owner: OWNER(), profiles: visibleTo(user).map(profileOut) });
+    if (p === '/api/profiles' && req.method === 'POST') {
+      if (!isOwner) return send(res, 403, { error: 'Only the main profile can add profiles' });
+      const b = await readBody(req, 2e3).catch(() => ({}));
+      try { return send(res, 200, profileOut(await createProfile(b.name))); } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    const pm = p.match(/^\/api\/profiles\/([a-z0-9-]{1,30})$/);
+    if (pm) {
+      const target = profileById(pm[1]);
+      if (!target || !canSee(user, target.id)) return send(res, 404, { error: 'No such profile' });
+      if (req.method === 'PUT') {
+        const b = await readBody(req, 2e3).catch(() => ({}));
+        if (b.name !== undefined) { const n = String(b.name).trim().slice(0, 40); if (!n) return send(res, 400, { error: 'Name can’t be empty' }); const clash = findProfile(n); if (clash && clash.id !== target.id) return send(res, 400, { error: `There’s already a profile called ${n}` }); target.name = n; }
+        if (b.password !== undefined) {
+          if (target.owner) return send(res, 400, { error: 'The main profile’s password is APP_PASSWORD in the container settings' });
+          if (b.password === null || b.password === '') { delete target.pass; }
+          else {
+            const pw = String(b.password);
+            if (pw.length < 8) return send(res, 400, { error: 'Use at least 8 characters' });
+            if ((PASSWORD && sameHash(pw, PASSWORD)) || reg.profiles.some(x => x.id !== target.id && x.pass && checkPw(pw, x.pass))) return send(res, 400, { error: 'Pick a different password — passwords tell the app who’s signing in, so each profile needs its own' });
+            target.pass = hashPw(pw);
+          }
+        }
+        await saveReg(); return send(res, 200, profileOut(target));
+      }
+      if (req.method === 'DELETE') {
+        if (!isOwner || target.owner) return send(res, 403, { error: 'The main profile can’t be removed' });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        await fsp.rename(fileFor(target.id), path.join(DATA_DIR, `budget-${target.id}.removed-${stamp}.json`)).catch(() => {});
+        reg.profiles = reg.profiles.filter(x => x.id !== target.id); await saveReg();
+        await passkeys.removeUser(target.id); await notifier.removeUser(target.id);
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (p === '/api/passkeys' && req.method === 'GET') { const si = tokenInfo(cookies(req).bp_session); return send(res, 200, { passkeys: passkeys.list(user), lock: !!(si && si.lock), lockMinutes: LOCK_MINUTES }); }
+    if (p === '/api/passkey/register/options' && req.method === 'POST') { try { return send(res, 200, await passkeys.registerOptions(req, user, profileById(user).name)); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p === '/api/passkey/register/verify' && req.method === 'POST') { const b = await readBody(req, 3e4).catch(() => ({})); try { return send(res, 200, await passkeys.registerVerify(req, { ...b, user })); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p.startsWith('/api/passkey/') && req.method === 'DELETE') { await passkeys.remove(decodeURIComponent(p.slice('/api/passkey/'.length)), user); return send(res, 200, { ok: true }); }
+    if (p === '/api/lock' && req.method === 'POST') { const b = await readBody(req, 1e3).catch(() => ({})); const on = !!b.on; return send(res, 200, { ok: true, lock: on }, { 'Set-Cookie': on ? [sessionCookie(req, true, user), unlockCookie(req)] : [sessionCookie(req, false, user), 'bp_unlock=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'] }); }
     if (p === '/api/push/key') return send(res, 200, { publicKey: notifier.publicKey });
-    if (p === '/api/push/status') return send(res, 200, notifier.status());
+    if (p === '/api/push/status') return send(res, 200, notifier.status(user));
     if (p === '/api/push/subscribe' && req.method === 'POST') {
       const b = await readBody(req, 8e3).catch(() => null);
-      try { await notifier.subscribe(b && b.subscription, req.headers['user-agent']); return send(res, 200, { ok: true }); } catch (e) { return send(res, 400, { error: e.message }); }
+      try { await notifier.subscribe(b && b.subscription, req.headers['user-agent'], user); return send(res, 200, { ok: true }); } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if (p === '/api/push/unsubscribe' && req.method === 'POST') { const b = await readBody(req, 8e3).catch(() => ({})); await notifier.unsubscribe(b.endpoint); return send(res, 200, { ok: true }); }
-    if (p === '/api/push/test' && req.method === 'POST') return send(res, 200, { sent: await notifier.test() });
-    if (p === '/api/t212' && req.method === 'GET') return send(res, 200, t212.status());
-    if (p === '/api/t212' && req.method === 'PUT') { const b = await readBody(req, 1e4).catch(() => ({})); try { return send(res, 200, await t212.configure(b)); } catch (e) { return send(res, 400, { error: e.message }); } }
-    if (p === '/api/t212' && req.method === 'DELETE') { await t212.remove(url.searchParams.get('id')); return send(res, 200, { ok: true }); }
-    if (p === '/api/t212/sync' && req.method === 'POST') { try { return send(res, 200, await t212.sync({ id: url.searchParams.get('id') || undefined })); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p === '/api/push/test' && req.method === 'POST') return send(res, 200, { sent: await notifier.test(user) });
+    if (p === '/api/t212' && req.method === 'GET') return send(res, 200, t212.status(profile));
+    if (p === '/api/t212' && req.method === 'PUT') { const b = await readBody(req, 1e4).catch(() => ({})); try { return send(res, 200, await t212.configure({ ...b, profile })); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p === '/api/t212' && req.method === 'DELETE') { await t212.remove(url.searchParams.get('id'), profile); return send(res, 200, { ok: true }); }
+    if (p === '/api/t212/sync' && req.method === 'POST') { try { return send(res, 200, await t212.sync({ id: url.searchParams.get('id') || undefined, profile })); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (p.startsWith('/api/solar-ha') && !onOwnerProfile) return req.method === 'GET' ? send(res, 200, { configured: false, connected: false, otherProfile: profileById(OWNER()).name }) : send(res, 403, { error: `Home Assistant is linked to ${profileById(OWNER()).name}’s profile` });
     if (p === '/api/solar-ha' && req.method === 'GET') return send(res, 200, solarHA.status());
     if (p === '/api/solar-ha' && req.method === 'PUT') { const b = await readBody(req, 1e4).catch(() => ({})); try { return send(res, 200, await solarHA.configure(b)); } catch (e) { return send(res, 400, { error: e.message }); } }
     if (p === '/api/solar-ha' && req.method === 'DELETE') { await solarHA.remove(); return send(res, 200, { ok: true }); }
     if (p === '/api/solar-ha/poll' && req.method === 'POST') { try { return send(res, 200, { last: await solarHA.poll() }); } catch (e) { return send(res, 400, { error: e.message }); } }
-    if (p === '/api/push/run' && req.method === 'POST') return send(res, 200, await notifier.run({ force: true }));
+    if (p === '/api/push/run' && req.method === 'POST') return send(res, 200, await notifier.run({ force: true, only: profile }));
 
     if (p === '/api/data' && req.method === 'GET') {
-      return send(res, 200, await fsp.readFile(DATA_FILE, 'utf8'), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return send(res, 200, await fsp.readFile(fileFor(profile), 'utf8'), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Profile': profile });
     }
     if (p === '/api/data' && req.method === 'PUT') {
       const body = await readBody(req).catch(() => null);
       if (!body || typeof body.data !== 'object' || typeof body.rev !== 'number') return send(res, 400, { error: 'bad body' });
-      const result = await (writing = writing.catch(() => {}).then(async () => {
-        const raw = await fsp.readFile(DATA_FILE, 'utf8');
+      if (body.profile && body.profile !== profile) return send(res, 409, { error: 'profile changed', profile }); // another tab switched profile
+      const result = await queue(profile, async () => {
+        const raw = await fsp.readFile(fileFor(profile), 'utf8');
         const cur = JSON.parse(raw);
         if (!body.force && body.rev !== cur.rev) return { code: 409, body: cur };
         const next = { rev: cur.rev + 1, data: body.data, savedAt: new Date().toISOString() };
-        await writeStore(next, raw);
+        await writeStore(next, raw, profile);
         return { code: 200, body: { rev: next.rev, savedAt: next.savedAt } };
-      }).catch(e => ({ code: 500, body: { error: String(e) } })));
+      }).catch(e => ({ code: 500, body: { error: String(e) } }));
       return send(res, result.code, result.body);
     }
     const slip = p.match(/^\/api\/payslips\/([a-z0-9]{6,24})(?:\.pdf)?$/);
     if (slip) {
-      const file = path.join(SLIP_DIR, slip[1] + '.pdf');
+      await fsp.mkdir(slipDirFor(profile), { recursive: true });
+      const file = path.join(slipDirFor(profile), slip[1] + '.pdf');
       if (req.method === 'PUT') {
         const buf = await readBuf(req, 10e6).catch(() => null);
         if (!buf || buf.subarray(0, 5).toString() !== '%PDF-') return send(res, 400, { error: 'expected a PDF up to 10MB' });
@@ -460,7 +574,7 @@ async function handle(req, res) {
       return send(res, 200, { series, current, fetchedAt, live, error }, { 'Cache-Control': 'no-store' });
     }
     if (p === '/api/backups' && req.method === 'GET') {
-      const files = (await fsp.readdir(BACKUP_DIR)).filter(f => f.endsWith('.json')).sort().reverse();
+      const files = (await fsp.readdir(backupDirFor(profile)).catch(() => [])).filter(f => f.endsWith('.json')).sort().reverse();
       return send(res, 200, files);
     }
     if (p === '/api/logo') {
@@ -473,7 +587,9 @@ async function handle(req, res) {
     }
     return send(res, 404, { error: 'not found' });
   }
+}
 
+async function statics(req, res, url, p) {
   // self-hosted fonts (from the @fontsource packages)
   const fm = p.match(/^\/fonts\/(fraunces|figtree|caveat)\/([\w.\-\/]+\.(css|woff2))$/);
   if (fm) {

@@ -160,6 +160,18 @@ Months → **Import statement**. Pick a CSV (Nationwide, or most UK banks) or an
 - Transactions are remembered, so importing an overlapping statement doesn't double up.
 - When you confirm a match, the bank's description is learned for that payee.
 
+## Profiles (separate budgets per person)
+
+The planner can hold a separate budget for each person in the house: their own months, bills, debts, current account, savings, payslips and payday. Add people under **Settings → Profiles**. The main profile (the one that signs in with `APP_PASSWORD`) sees every profile and switches between them with the name button at the top of each page.
+
+Give someone a password under Settings → Profiles and they can sign in themselves. They see only their own budget, and can add their own fingerprint. Each profile's password must be different, because the password is how the app knows who is signing in. Removing someone's sign-in ends their sessions.
+
+- **Data:** the main budget stays in `budget.json`. Others are in `budget-<id>.json`, with backups in `backups/<id>/` and payslip PDFs in `payslips/<id>/`. The list of profiles and their password hashes is in `profiles.json`.
+- **Reminders** go to the devices of everyone who can see that profile, titled with the profile's name if they see more than one.
+- **Trading 212** connections belong to the profile they were added in.
+- **Home Assistant** (solar and the energy bill) belongs to the main profile.
+- **Claude:** every tool takes an optional `profile` (name or id). There's also `list_profiles`, `add_profile` and `rename_profile`. Passwords are only ever set in the app.
+
 ## Balances and payday transfers
 
 Each unpaid payment in a month shows the estimated balance left after it: **Nationwide** (or whatever your current account is called) for bills paid from it, **T212** for ones paid from the Trading 212 spending account. The T212 figure doesn't include card spending.

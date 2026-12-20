@@ -140,8 +140,8 @@ async function save() {
   if (saving) { saveTimer = setTimeout(save, 300); return; }
   saving = true;
   try {
-    const r = await api('/api/data', { method: 'PUT', body: JSON.stringify({ rev: REV, data: D }) });
-    if (r.status === 409) { const j = await r.json(); D = j.data; REV = j.rev; dirty = false; render(); toast('Changed on another device — reloaded the latest copy'); setSync('Reloaded'); }
+    const r = await api('/api/data', { method: 'PUT', body: JSON.stringify({ rev: REV, data: D, profile: PROFILES?.current }) });
+    if (r.status === 409) { const j = await r.json(); if (j.error === 'profile changed') { dirty = false; toast('Switched profile in another tab — reloading'); return setTimeout(() => location.reload(), 800); } D = j.data; REV = j.rev; dirty = false; render(); toast('Changed on another device — reloaded the latest copy'); setSync('Reloaded'); }
     else if (r.ok) { const j = await r.json(); REV = j.rev; dirty = false; setSync('Saved ✓'); }
     else throw new Error(r.status);
   } catch (e) {
@@ -160,11 +160,11 @@ function go(v) { view = v; location.hash = v; render(); window.scrollTo(0, 0); }
 function render() {
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === view));
   const fn = { overview: vOverview, month: vMonth, bills: vBills, debts: vDebts, savings: vSavings, pay: vPay, settings: vSettings }[view] || vOverview;
-  try { main.innerHTML = fn(); }
+  try { main.innerHTML = whoBar() + fn(); }
   catch (e) { console.error(e); main.innerHTML = `<div class="card taped" style="margin-top:20px"><div class="empty">Something went wrong showing this page.</div><p class="sub" style="text-align:center">${esc(e.message)} — the other pages still work. Please report this so it can be fixed.</p></div>`; }
   if (view === 'month') { const c = $('.chips'), on = $('.chip.on'); if (c && on) c.scrollLeft = on.offsetLeft - (c.clientWidth - on.offsetWidth) / 2; tabArrows(); }
   if (view === 'pay') payLive();
-  if (view === 'settings') { refreshPushUI(); fillIntegrations(); fillPasskeys(); }
+  if (view === 'settings') { refreshPushUI(); fillIntegrations(); fillPasskeys(); fillProfiles(); }
 }
 function tabArrows() {
   const c = $('.chips'); if (!c) return;
@@ -660,10 +660,11 @@ async function fillIntegrations() {
   const t = $('#t212-card'), h = $('#ha-card'); if (!t && !h) return;
   try {
     const [ts, hs] = await Promise.all([api('/api/t212').then(r => r.json()), api('/api/solar-ha').then(r => r.json())]);
+    if (h && hs.otherProfile) { h.innerHTML = `<p class="sub" style="margin-top:0">Home Assistant (solar and the energy bill estimate) is linked to <b>${esc(hs.otherProfile)}</b>’s budget.</p>`; h.dataset.done = '1'; }
     if (t) t.innerHTML = `<p class="sub" style="margin-top:0">Keeps each account’s value, fund split, deposits and dividends up to date, every 6 hours. Each Trading 212 account needs its own API key. The SIPP and Cash ISA aren’t in Trading 212’s API yet.</p>
       ${(ts.connections || []).map(c => `<div class="mini-row"><span><b>${esc(c.label)}</b> <small class="sub">key ${esc(c.keyHint || '')} · synced ${ago(c.lastSync)}</small>${c.lastError ? `<br><small class="neg">${esc(c.lastError)}</small>` : ''}</span><button class="btn sm" data-act="t212-sync" data-id="${esc(c.id)}">Sync</button><button class="btn sm ghost danger" data-act="t212-off" data-id="${esc(c.id)}">Remove</button></div>`).join('')}
       <div class="row-btns" style="margin-top:10px"><button class="btn sm primary" data-act="t212-setup">${ts.configured ? '＋ Connect another account' : 'Connect'}</button></div>`;
-    if (h) h.innerHTML = hs.configured
+    if (h && !hs.otherProfile) h.innerHTML = hs.configured
       ? `<p class="sub" style="margin-top:0">Monthly figures sync every hour${hs.lastSync ? ` · last ${ago(hs.lastSync)}` : ''}${hs.region ? ` · Octopus region ${esc(hs.region)}` : ''}.${hs.consumption && hs.import_cost ? '' : ' <span class="neg">Add the house consumption and grid cost sensors for the full saving.</span>'}${hs.lastError ? ` <span class="neg">${esc(hs.lastError)}</span>` : ''}</p>${energyStatus(hs)}<div class="row-btns"><button class="btn sm primary" data-act="ha-sync">Sync now</button><button class="btn sm" data-act="energy-settings">Energy bill</button><button class="btn sm" data-act="ha-setup">Change</button><button class="btn sm ghost danger" data-act="ha-off">Disconnect</button></div>`
       : `<p class="sub" style="margin-top:0">Fills in solar savings every month automatically — history included — from Home Assistant’s energy statistics.</p><button class="btn sm primary" data-act="ha-setup">Connect</button>`;
   } catch {}
@@ -1204,6 +1205,7 @@ function vSettings() {
         </div>
       </div>
     </div>
+    <div class="card" style="grid-column:1/-1"><b style="font:600 20px var(--serif)">Profiles</b><div id="profiles-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card"><b style="font:600 20px var(--serif)">Fingerprint</b><div id="fp-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card"><b style="font:600 20px var(--serif)">Trading 212</b><div id="t212-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
     <div class="card"><b style="font:600 20px var(--serif)">Home Assistant (solar &amp; energy bill)</b><div id="ha-card" style="margin-top:8px"><p class="sub">Loading…</p></div></div>
@@ -1676,6 +1678,8 @@ document.addEventListener('click', async (e) => {
     case 'theme': D.settings.theme = el.dataset.t; applyTheme(); commit(); break;
     case 'export': download(`budget-${today()}.json`, JSON.stringify(D, null, 1), 'application/json'); break;
     case 'export-txt': exportText(); break;
+    case 'switch-profile': profileSheet(); break;
+    case 'prof-add': case 'prof-rename': case 'prof-pw': case 'prof-nopw': case 'prof-del': await profileAction(a, el.dataset.id); break;
     case 'logout': await api('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); break;
   }
 });
@@ -1703,6 +1707,91 @@ main.addEventListener('change', async (e) => {
 });
 
 function applyTheme() { const t = D?.settings?.theme || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
+
+// ---------------------------------------------------------------- profiles
+// Separate budgets for different people. The server decides which one a request is for (the bp_profile cookie, checked
+// against who's signed in); switching sets the cookie and reloads.
+let PROFILES = null;
+const PCOLORS = ['#2f6f5e', '#b0503c', '#3d5a9b', '#8a5a9e', '#b5832a', '#2b7a8c'];
+const profColor = (id) => { const i = PROFILES ? PROFILES.profiles.findIndex(p => p.id === id) : -1; if (i >= 0) return PCOLORS[i % PCOLORS.length]; let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 45% 42%)`; };
+const avatar = (p, size = 26) => `<span class="pavatar" style="--pc:${profColor(p.id)};width:${size}px;height:${size}px;font-size:${Math.round(size * .48)}px">${esc((p.name || '?').trim()[0] || '?').toUpperCase()}</span>`;
+function whoBar() {
+  if (!PROFILES || PROFILES.profiles.length < 2) return '';
+  const cur = PROFILES.profiles.find(p => p.id === PROFILES.current) || PROFILES.profiles[0];
+  return `<button class="whobar" data-act="switch-profile" title="Switch profile">${avatar(cur, 24)}<span>${esc(cur.name)}’s budget</span><span class="chev">▾</span></button>`;
+}
+function switchProfile(id) {
+  document.cookie = `bp_profile=${encodeURIComponent(id)}; path=/; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`;
+  if (dirty) save();
+  setTimeout(() => location.reload(), dirty ? 600 : 0);
+}
+function profileSheet() {
+  const P = PROFILES;
+  openSheet(`<h3>Whose budget?</h3>
+    <div class="plist">${P.profiles.map(p => `<button class="prow ${p.id === P.current ? 'on' : ''}" data-s="pick" data-id="${esc(p.id)}">${avatar(p, 34)}<span><b>${esc(p.name)}</b><small class="sub">${p.owner ? 'Main profile' : p.login ? 'Has their own sign-in' : 'No sign-in of their own'}</small></span>${p.id === P.current ? '<span class="tick">✓</span>' : ''}</button>`).join('')}</div>
+    ${P.me.owner ? '<p class="sub" style="margin:10px 0 0">Add people or give them a sign-in under Settings → Profiles.</p>' : ''}
+    <div class="sheet-actions"><button class="btn" data-s="cancel">Close</button></div>`, (el) => {
+    el.onclick = (e) => { const b = e.target.closest('[data-s]'); if (!b) return; if (b.dataset.s === 'cancel') return closeSheet(); if (b.dataset.s === 'pick') { if (b.dataset.id === P.current) return closeSheet(); closeSheet(); switchProfile(b.dataset.id); } };
+  });
+}
+function fillProfiles() {
+  const el = $('#profiles-card'); if (!el || !PROFILES) return;
+  const P = PROFILES, me = P.me;
+  if (!me.owner) {
+    el.innerHTML = `<p class="sub" style="margin-top:0">You’re signed in as <b>${esc(me.name)}</b>. Only your own budget is visible to you.</p>
+      <div class="row-btns"><button class="btn sm" data-act="prof-pw" data-id="${esc(me.id)}">Change my password</button></div>`;
+    return;
+  }
+  el.innerHTML = `<p class="sub" style="margin-top:0">Each profile is a separate budget — its own bills, debts, accounts and payday. You can see them all; someone with their own sign-in sees only theirs.</p>
+    ${P.profiles.map(p => `<div class="mini-row prof">${avatar(p, 30)}<span><b>${esc(p.name)}</b> <small class="sub">${p.owner ? 'main · signs in with the app password' : p.login ? 'has their own sign-in' : 'no sign-in yet'}</small></span>
+      <span class="row-btns" style="margin:0;justify-content:flex-end">
+        <button class="btn sm ghost" data-act="prof-rename" data-id="${esc(p.id)}">Rename</button>
+        ${p.owner ? '' : `<button class="btn sm ghost" data-act="prof-pw" data-id="${esc(p.id)}">${p.login ? 'Change password' : 'Set a password'}</button>${p.login ? `<button class="btn sm ghost" data-act="prof-nopw" data-id="${esc(p.id)}">Remove sign-in</button>` : ''}<button class="btn sm ghost danger" data-act="prof-del" data-id="${esc(p.id)}">Delete</button>`}
+      </span></div>`).join('')}
+    <div class="row-btns" style="margin-top:10px"><button class="btn sm primary" data-act="prof-add">＋ Add a profile</button></div>`;
+}
+async function refreshProfiles() { try { PROFILES = await (await api('/api/profiles')).json(); } catch {} fillProfiles(); render(); }
+async function profileAction(act, id) {
+  const p = PROFILES.profiles.find(x => x.id === id) || PROFILES.me;
+  if (act === 'prof-add') {
+    const name = prompt('Who is this budget for?'); if (!name || !name.trim()) return;
+    const r = await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: name.trim() }) }); const j = await r.json();
+    if (!r.ok) return toast(j.error); toast(`Added ${j.name}`); return refreshProfiles();
+  }
+  if (act === 'prof-rename') {
+    const name = prompt('New name', p.name); if (!name || !name.trim() || name.trim() === p.name) return;
+    const r = await api('/api/profiles/' + id, { method: 'PUT', body: JSON.stringify({ name: name.trim() }) }); const j = await r.json();
+    if (!r.ok) return toast(j.error); toast('Renamed'); return refreshProfiles();
+  }
+  if (act === 'prof-pw') {
+    return openSheet(`<h3>${p.id === PROFILES.me.id ? 'Change my password' : `Password for ${esc(p.name)}`}</h3>
+      <p class="sub" style="margin-top:-8px">${p.id === PROFILES.me.id ? '' : `${esc(p.name)} signs in with this and sees only their own budget. They can add their fingerprint once they’re in. `}At least 8 characters, and different from any other profile’s — the password is how the app knows who’s signing in.</p>
+      <div class="field"><label>New password</label><input type="password" name="pw1" autocomplete="new-password"></div>
+      <div class="field"><label>Again</label><input type="password" name="pw2" autocomplete="new-password"></div>
+      <p class="lerr" id="pwerr"></p>
+      <div class="sheet-actions"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
+      el.onclick = async (e) => {
+        const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return; if (a === 'cancel') return closeSheet();
+        const a1 = val('pw1'), a2 = val('pw2'), err = $('#pwerr', el);
+        if (a1 !== a2) return err.textContent = 'Those don’t match';
+        const r = await api('/api/profiles/' + p.id, { method: 'PUT', body: JSON.stringify({ password: a1 }) }); const j = await r.json();
+        if (!r.ok) return err.textContent = j.error;
+        closeSheet(); toast('Password saved'); refreshProfiles();
+      };
+    });
+  }
+  if (act === 'prof-nopw') {
+    if (!confirm(`Remove ${p.name}’s sign-in? Their budget stays; they won’t be able to sign in until you set a new password.`)) return;
+    await api('/api/profiles/' + id, { method: 'PUT', body: JSON.stringify({ password: null }) }); toast('Sign-in removed'); return refreshProfiles();
+  }
+  if (act === 'prof-del') {
+    if (prompt(`This deletes ${p.name}’s whole budget (the server keeps a copy of the file). Type their name to confirm.`) !== p.name) return;
+    const r = await api('/api/profiles/' + id, { method: 'DELETE' }); if (!r.ok) return toast((await r.json()).error);
+    toast(`${p.name} deleted`);
+    if (PROFILES.current === id) return switchProfile(PROFILES.owner);
+    return refreshProfiles();
+  }
+}
 
 // ---------------------------------------------------------------- login & boot
 const canPasskey = () => !!(window.PublicKeyCredential && window.SimpleWebAuthnBrowser);
@@ -1770,6 +1859,7 @@ async function addPasskey() {
 async function boot() {
   const s = await (await fetch('/api/session')).json();
   if (s.needLogin && !s.ok) return showLogin(s);
+  try { PROFILES = await (await api('/api/profiles')).json(); } catch (e) { if (e.message === 'auth') return; PROFILES = null; }
   await load();
   try { const r = await api('/api/holidays'); if (r.ok) Core.setHolidays((await r.json()).dates); } catch {}
   try { const r = await api('/api/base-rate'); if (r.ok) { const j = await r.json(); BASE = { series: Core.mergeBaseRates(Core.BASE_RATE_FALLBACK, j.series), current: j.current, live: j.live }; } } catch {}

@@ -393,3 +393,15 @@ body.locked main::before { display: none; }
 .pay-strip b { font: 600 22px var(--serif); color: var(--ink); }
 .pay-strip.done b { font-size: 16px; color: var(--in); }
 .pay-change { font-size: 12.5px; color: var(--accent); }
+
+/* ---- profiles ---- */
+.pavatar { display: inline-grid; place-items: center; border-radius: 50%; background: var(--pc); color: #fff; font-weight: 700; flex: none; font-family: var(--sans, inherit); }
+.whobar { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 5px 12px 5px 5px; border-radius: 999px; border: 1px solid var(--line, rgba(0,0,0,.12)); background: var(--paper, #fff); color: var(--ink); font: 600 14px/1 inherit; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.whobar .chev { opacity: .55; font-size: 11px; }
+.plist { display: grid; gap: 8px; }
+.prow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line, rgba(0,0,0,.12)); background: var(--paper, #fff); color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.prow > span:nth-child(2) { display: grid; gap: 2px; flex: 1; }
+.prow.on { border-color: var(--accent, #233653); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #233653) 25%, transparent); }
+.prow .tick { font-weight: 700; color: var(--accent, #233653); }
+.mini-row.prof { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mini-row.prof > span:nth-child(2) { flex: 1; min-width: 140px; }
