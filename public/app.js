@@ -1372,6 +1372,7 @@ function editRecurring(id) {
         else { const add = recurringFor(k).filter(i => i.payee === r.payee); D.periods[k].items.push(...add); }
       }
       const moved = id && (prop || ruleChanged) ? Core.redateRecurring(D, Core.currentKey(D), prop ? { [r.payee]: before } : {}).filter(m => m.payee === r.payee) : [];
+      if (id && prop && (before.freq !== r.freq || JSON.stringify(before.months || []) !== JSON.stringify(r.months || []))) Core.pruneRecurring(D, r);
       closeSheet(); commit(); if (moved.length) toast(`Moved ${moved.length} payment${moved.length === 1 ? '' : 's'} to the new date`);
     };
   });

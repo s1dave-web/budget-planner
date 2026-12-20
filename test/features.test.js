@@ -385,3 +385,12 @@ test('re-dating doesn\'t mix up a month whose new date lands on the next month\'
   const all = Object.values(D.periods).flatMap(p => p.items).map(i => i.date).sort();
   assert.deepStrictEqual(all, ['2027-03-01', '2027-03-30']); // Easter Monday 29 Mar → Tue 30
 });
+
+test('monthly to quarterly removes the off-schedule unpaid payments', () => {
+  const D = { settings: { payday: 31 }, debts: [], payees: {}, recurring: [{ id: 'w', payee: 'WATER', amount: 60, freq: 'quarterly', months: [1, 4, 7, 10], day: 9, kind: 'out' }],
+    periods: { '2027-01': { payday: '2027-01-29', items: [{ id: 'a', payee: 'WATER', amount: 60, kind: 'out', date: '2027-02-01' }] },
+      '2027-03': { payday: '2027-03-31', items: [{ id: 'b', payee: 'WATER', amount: 60, kind: 'out', date: '2027-04-09' }, { id: 'c', payee: 'WATER', amount: 60, kind: 'out', date: '2027-05-04', paid: true }] } } };
+  const gone = C.pruneRecurring(D, D.recurring[0], '2027-01');
+  assert.deepStrictEqual(gone.map(g => g.date), ['2027-02-01']);
+  assert.deepStrictEqual(D.periods['2027-03'].items.map(i => i.id), ['b', 'c']);
+});
