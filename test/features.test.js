@@ -394,3 +394,15 @@ test('monthly to quarterly removes the off-schedule unpaid payments', () => {
   assert.deepStrictEqual(gone.map(g => g.date), ['2027-02-01']);
   assert.deepStrictEqual(D.periods['2027-03'].items.map(i => i.id), ['b', 'c']);
 });
+
+test('weekly bills land on every chosen weekday in the pay period', () => {
+  const D = { settings: { payday: 31 }, debts: [], payees: {}, recurring: [{ id: 'o', payee: 'OCADO', amount: 100, freq: 'weekly', weekday: 4, months: [], kind: 'out' }],
+    periods: { '2027-01': { payday: '2027-01-29', items: [] }, '2027-02': { payday: '2027-02-26', items: [] } } };
+  const dates = C.recurringFor(D, '2027-01').map(i => i.date);
+  assert.deepStrictEqual(dates, ['2027-02-04', '2027-02-11', '2027-02-18', '2027-02-25']); // Thursdays from 29 Jan to 25 Feb
+  assert.strictEqual(C.perYearCount(D.recurring[0]), 52);
+  // switching weekday: off-day unpaid payments go
+  D.periods['2027-01'].items = C.recurringFor(D, '2027-01');
+  D.recurring[0].weekday = 5;
+  assert.strictEqual(C.pruneRecurring(D, D.recurring[0], '2027-01').length, 4);
+});

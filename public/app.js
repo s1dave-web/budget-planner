@@ -339,14 +339,15 @@ function vMonth() {
 // ---- bills
 function schedule(r) {
   const day = r.day === 'payday' ? 'on payday' : r.day === 'last' ? 'last day' : 'on the ' + ordinal(+r.day);
+  if (r.freq === 'weekly') return `Weekly · every ${Core.WEEKDAYS[r.weekday ?? 4]}`;
   if (r.freq === 'monthly') return `Monthly · ${day}`;
   const ms = (r.months || []).map(m => MONTHS[m - 1]).join(', ');
   return `${r.freq === 'quarterly' ? 'Quarterly' : 'Yearly'} · ${ms || '—'} · ${day}`;
 }
-const perYear = (r) => Core.recurringAmount(r) * (r.freq === 'monthly' ? 12 : (r.months || []).length);
+const perYear = (r) => Core.recurringAmount(r) * Core.perYearCount(r);
 function vBills() {
   const R = D.recurring, outR = R.filter(r => (r.kind || 'out') === 'out');
-  const monthly = sum(outR.filter(r => r.freq === 'monthly').map(r => Core.recurringAmount(r)));
+  const monthly = sum(outR.filter(r => r.freq === 'monthly').map(r => Core.recurringAmount(r))) + sum(outR.filter(r => r.freq === 'weekly').map(r => Core.recurringAmount(r) * 52 / 12));
   const yearly = sum(outR.map(perYear)), incYear = sum(R.filter(r => r.kind === 'in').map(perYear));
   const row = (r) => { const p = payee(r.payee); return `<div class="item" data-act="edit-rec" data-id="${r.id}">${logo(p)}<div class="meta"><div class="name">${esc(p.name)}</div><div class="desc">${esc(schedule(r))}${(() => { const nx = (r.prices || []).find(s => s.from > today()); return nx ? ` · ${money(+nx.amount)} from ${fmtDate(nx.from, false)} ${nx.from.slice(0, 4)}` : ''; })()}</div></div><div style="text-align:right"><div class="amt num ${r.kind === 'in' ? 'pos' : ''}">${money(Core.recurringAmount(r))}</div><div class="desc num">${money(perYear(r))}/yr</div></div></div>`; };
   const section = (title, list) => list.length ? `<h2>${title}</h2><div class="list">${list.map(row).join('')}</div>` : '';
@@ -355,12 +356,13 @@ function vBills() {
   return `
   <div class="head"><div><h1>Recurring bills</h1><div class="sub">These fill each new month automatically. Prices change? Edit here and tick “update future months”.</div></div><button class="btn primary" data-act="add-rec">＋ Add bill</button></div>
   <div class="grid g3">
-    <div class="card stat"><div class="label">Every month</div><div class="value num">${money(monthly)}</div><div class="hint">Fixed monthly bills</div></div>
+    <div class="card stat"><div class="label">Every month</div><div class="value num">${money(monthly)}</div><div class="hint">Monthly bills${outR.some(r => r.freq === 'weekly') ? ' + weekly ones averaged' : ''}</div></div>
     <div class="card stat"><div class="label">Per year, all bills</div><div class="value num">${money(yearly)}</div><div class="hint">${money(yearly / 12)} a month on average</div></div>
-    <div class="card stat"><div class="label">Set aside for yearly bills</div><div class="value num">${money(sum(outR.filter(r => r.freq !== 'monthly').map(perYear)) / 12)}</div><div class="hint">per month to cover the one-offs</div></div>
+    <div class="card stat"><div class="label">Set aside for yearly bills</div><div class="value num">${money(sum(outR.filter(r => r.freq !== 'monthly' && r.freq !== 'weekly').map(perYear)) / 12)}</div><div class="hint">per month to cover the one-offs</div></div>
   </div>
   ${contractsPart()}
   ${section('Income', R.filter(r => r.kind === 'in'))}
+  ${section('Weekly', outR.filter(r => r.freq === 'weekly'))}
   ${section('Monthly', outR.filter(r => r.freq === 'monthly').sort((a, b) => b.amount - a.amount))}
   ${section('Quarterly', outR.filter(r => r.freq === 'quarterly'))}
   ${section('Yearly', outR.filter(r => r.freq === 'annual').sort((a, b) => (a.months[0] || 0) - (b.months[0] || 0)))}
@@ -1337,8 +1339,9 @@ function editRecurring(id) {
     ${F('Payee', `<select name="payee">${payeeOptions(r.payee)}</select>`)}
     ${payeeFields(py)}
     <div class="frow">${F('Amount (£)', `<input name="amount" type="number" step="0.01" inputmode="decimal" value="${esc(r.amount)}">`)}${F('Type', `<select name="kind"><option value="out" ${r.kind !== 'in' ? 'selected' : ''}>Money out</option><option value="in" ${r.kind === 'in' ? 'selected' : ''}>Money in</option></select>`)}</div>
-    <div class="frow">${F('How often', `<select name="freq">${[['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['annual', 'Yearly']].map(([v, l]) => `<option value="${v}" ${r.freq === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}${F('Day', `<select name="day">${dayOpts}</select>`)}</div>
+    <div class="frow">${F('How often', `<select name="freq">${[['weekly', 'Weekly'], ['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['annual', 'Yearly']].map(([v, l]) => `<option value="${v}" ${r.freq === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}${F('Day', `<select name="day">${dayOpts}</select>`)}</div>
     <div class="field"><label>Price changes <span style="text-transform:none;font-weight:500">— e.g. an April price rise. The amount above is the price before the first change.</span></label><div id="price-rows"></div><button type="button" class="btn sm" data-padd>＋ Add price change</button></div>
+    <div class="field" id="weekfield">${F('Every', `<select name="weekday">${Core.WEEKDAYS.map((w, i) => [w, i]).slice(1).concat([['Sunday', 0]]).map(([w, i]) => `<option value="${i}" ${+(r.weekday ?? 4) === i ? 'selected' : ''}>${w}</option>`).join('')}</select>`)}</div>
     <div class="field" id="wdfield">${F('If it falls on a weekend or bank holiday', `<select name="workday">${Object.entries(Core.WORKDAY_RULES).map(([v, l]) => `<option value="${v}" ${Core.workdayRule(r) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}</div>
     <div class="field" id="mfield"><label>In which months</label><div class="months-pick">${MONTHS.map((m, i) => `<button type="button" data-m="${i + 1}" class="${months.includes(i + 1) ? 'on' : ''}">${m}</button>`).join('')}</div></div>
     ${id ? `<label class="toggle"><input type="checkbox" name="propagate"> Also update unpaid payments from ${keyLabel(currentKey(), true)} onwards</label>` : '<label class="toggle"><input type="checkbox" name="propagate" checked> Add to existing future months</label>'}
@@ -1349,7 +1352,8 @@ function editRecurring(id) {
     const readPrices = () => $$('#price-rows [data-pi]', el).forEach(row => { const p = prices[+row.dataset.pi]; p.from = row.querySelector('[data-pf=from]').value; p.amount = +row.querySelector('[data-pf=amount]').value || 0; });
     const drawPrices = () => { $('#price-rows', el).innerHTML = prices.map((p, i) => `<div class="frow" style="grid-template-columns:1.3fr 1fr auto;gap:6px;margin-bottom:6px" data-pi="${i}"><input type="date" data-pf="from" value="${esc(p.from || '')}" title="From"><input type="number" step="0.01" data-pf="amount" value="${esc(p.amount ?? '')}" placeholder="£ new price"><button type="button" class="btn sm ghost danger" data-pdel="${i}">✕</button></div>`).join(''); };
     drawPrices();
-    const mf = $('#mfield', el), wf = $('#wdfield', el), sync = () => { mf.hidden = val('freq') === 'monthly'; wf.hidden = val('day') === 'payday'; };
+    const mf = $('#mfield', el), wf = $('#wdfield', el), kf = $('#weekfield', el), dayF = el.querySelector('[name=day]').closest('.field');
+    const sync = () => { const wk = val('freq') === 'weekly'; mf.hidden = val('freq') === 'monthly' || wk; wf.hidden = val('day') === 'payday' || wk; kf.hidden = !wk; if (dayF) dayF.hidden = wk; };
     el.querySelector('[name=freq]').addEventListener('change', sync); el.querySelector('[name=day]').addEventListener('change', sync); sync();
     el.onclick = (e) => {
       if (e.target.closest('[data-padd]')) { readPrices(); prices.push({ from: '', amount: '' }); return drawPrices(); }
@@ -1363,7 +1367,8 @@ function editRecurring(id) {
       readPrices();
       r.payee = resolvePayee('payee', val('kind')); r.amount = +val('amount') || 0; r.kind = val('kind'); r.freq = val('freq');
       r.prices = prices.filter(p => p.from && p.amount).sort((x, y) => x.from.localeCompare(y.from)); if (!r.prices.length) delete r.prices;
-      r.day = ['payday', 'last'].includes(val('day')) ? val('day') : +val('day'); r.months = r.freq === 'monthly' ? [] : months;
+      r.day = ['payday', 'last'].includes(val('day')) ? val('day') : +val('day'); r.months = r.freq === 'monthly' || r.freq === 'weekly' ? [] : months;
+      if (r.freq === 'weekly') r.weekday = +val('weekday'); else delete r.weekday;
       const wd = val('workday'), ruleChanged = wd !== Core.workdayRule(r); if (wd === (r.kind === 'in' ? 'prev' : 'next')) delete r.workday; else r.workday = wd;
       const prop = sheet.querySelector('[name=propagate]')?.checked, from = currentKey();
       if (!id) D.recurring.push(r);
@@ -1372,7 +1377,9 @@ function editRecurring(id) {
         else { const add = recurringFor(k).filter(i => i.payee === r.payee); D.periods[k].items.push(...add); }
       }
       const moved = id && (prop || ruleChanged) ? Core.redateRecurring(D, Core.currentKey(D), prop ? { [r.payee]: before } : {}).filter(m => m.payee === r.payee) : [];
-      if (id && prop && (before.freq !== r.freq || JSON.stringify(before.months || []) !== JSON.stringify(r.months || []))) Core.pruneRecurring(D, r);
+      if (id && prop && (before.freq === 'weekly' || r.freq === 'weekly') && (before.freq !== r.freq || before.weekday !== r.weekday)) {
+        for (const k of keys().filter(k => k >= from)) { const p = D.periods[k]; p.items = p.items.filter(i => !(i.payee === r.payee && i.kind === r.kind && !i.paid && !i.note)); p.items.push(...recurringFor(k, r)); }
+      } else if (id && prop && (before.freq !== r.freq || JSON.stringify(before.months || []) !== JSON.stringify(r.months || []))) Core.pruneRecurring(D, r);
       closeSheet(); commit(); if (moved.length) toast(`Moved ${moved.length} payment${moved.length === 1 ? '' : 's'} to the new date`);
     };
   });
@@ -1593,7 +1600,7 @@ async function importCsv(file) {
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 function exportText() {
   const line = '-'.repeat(33), code = (c) => `[${c}]`, R = D.recurring.filter(r => r.kind !== 'in');
-  const mon = R.filter(r => r.freq === 'monthly'), q = R.filter(r => r.freq === 'quarterly'), an = R.filter(r => r.freq === 'annual');
+  const mon = R.filter(r => r.freq === 'monthly').concat(R.filter(r => r.freq === 'weekly').map(r => ({ ...r, amount: Math.round(r.amount * 52 / 12 * 100) / 100 }))), q = R.filter(r => r.freq === 'quarterly'), an = R.filter(r => r.freq === 'annual');
   const L = [line, `Monthly Bills: ${money(sum(mon.map(r => r.amount)) + sum(q.map(r => r.amount / 3)))}`, line,
     ...mon.map(r => `${code(r.payee)}${money(r.amount)}`), ...q.map(r => `${code(r.payee)}${money(r.amount / 3)} (Quarterly)`),
     line, `Annual Bills: ${money(sum(an.map(perYear)))}`, line, ...an.map(r => `${code(r.payee)}${money(r.amount)} - ${pad(r.months[0] || 1)}`),
