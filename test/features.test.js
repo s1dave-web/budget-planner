@@ -386,6 +386,19 @@ test('re-dating doesn\'t mix up a month whose new date lands on the next month\'
   assert.deepStrictEqual(all, ['2027-03-01', '2027-03-30']); // Easter Monday 29 Mar → Tue 30
 });
 
+test('moving a bill onto the payday keeps one payment in each pay period', () => {
+  // paid on the last working day; the bill moves from the 1st to the last day of the month
+  const D = { settings: { payday: 31 }, debts: [], payees: {}, recurring: [{ id: 'm', payee: 'MORT', amount: 635, freq: 'monthly', day: 1, kind: 'out' }],
+    periods: { '2026-12': { payday: '2026-12-31', items: [{ id: 'a', payee: 'MORT', amount: 635, kind: 'out', date: '2027-01-04' }] },
+      '2027-01': { payday: '2027-01-29', items: [{ id: 'b', payee: 'MORT', amount: 635, kind: 'out', date: '2027-02-01' }] },
+      '2027-02': { payday: '2027-02-26', items: [{ id: 'c', payee: 'MORT', amount: 635, kind: 'out', date: '2027-03-01' }] },
+      '2027-03': { payday: '2027-03-31', items: [{ id: 'd', payee: 'MORT', amount: 635, kind: 'out', date: '2027-04-01' }] } } };
+  const before = JSON.parse(JSON.stringify(D.recurring[0])); D.recurring[0].day = 'last';
+  C.redateRecurring(D, '2026-12', { MORT: before });
+  const dates = Object.fromEntries(Object.entries(D.periods).map(([k, p]) => [k, p.items.map(i => i.date)]));
+  assert.deepStrictEqual(dates, { '2026-12': ['2026-12-31'], '2027-01': ['2027-02-01'], '2027-02': ['2027-03-01'], '2027-03': ['2027-03-31'] });
+});
+
 test('monthly to quarterly removes the off-schedule unpaid payments', () => {
   const D = { settings: { payday: 31 }, debts: [], payees: {}, recurring: [{ id: 'w', payee: 'WATER', amount: 60, freq: 'quarterly', months: [1, 4, 7, 10], day: 9, kind: 'out' }],
     periods: { '2027-01': { payday: '2027-01-29', items: [{ id: 'a', payee: 'WATER', amount: 60, kind: 'out', date: '2027-02-01' }] },
