@@ -198,6 +198,24 @@ test('payday plan: keep £1,200 in the current account and the spending account,
   assert.strictEqual(C.currentAccount(D, '2026-12-21').balance, 1265 - 1565);
 });
 
+test('payday plan with no ISAs sends the spare money to a savings account', () => {
+  const D = { settings: { payday: 31 }, debts: [], payees: { SALARY: { name: 'Salary', category: 'Income' }, BILL: { name: 'Bills', category: 'Housing' } },
+    recurring: [], periods: {
+      '2026-12': { payday: '2026-12-31', items: [{ id: 's', date: '2026-12-31', payee: 'SALARY', amount: 2035, kind: 'in' }, { id: 'b', date: '2027-01-05', payee: 'BILL', amount: 900, kind: 'out' }] },
+      '2027-01': { payday: '2027-01-29', items: [{ id: 's2', date: '2027-01-29', payee: 'SALARY', amount: 2035, kind: 'in' }, { id: 'b2', date: '2027-02-05', payee: 'BILL', amount: 900, kind: 'out' }] },
+    },
+    savings: { accounts: [{ id: 'fs', name: 'Flexible Saver', type: 'savings', balances: [{ date: '2026-12-21', value: 1500 }] }] } };
+  C.setCurrentBalance(D, 1200, { date: '2026-12-21' });
+  const P = C.paydayPlan(D, '2026-12-21');
+  assert.deepStrictEqual(P.moves.map(m => [m.to, m.account, m.amount]), [['cash_isa', 'fs', 1135]]);
+  const A = C.projectAccounts(D, '2026-12-21');
+  assert.strictEqual(A.transfers['2026-12'].cash_isa, 1135);
+  assert.strictEqual(A.transfers['2026-12'].stocks_isa, 0);
+  C.applyPlanTransfers(D, '2026-12-21');
+  assert.strictEqual(D.periods['2026-12'].items.find(i => i.plan === 'cash_isa').payee, 'TOCASH');
+  assert.strictEqual(D.payees.TOCASH.name, 'Flexible Saver');
+});
+
 test('balance left after each debt payment', () => {
   const D = { settings: { payday: 21 }, recurring: [], payees: { VERY: { name: 'Very', category: 'Debt' } },
     debts: [{ id: 'v', name: 'Very', payee: 'VERY', balance: 400, balanceDate: '2026-12-01', apr: 0, payment: 150 }],
