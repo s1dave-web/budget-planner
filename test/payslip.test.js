@@ -126,7 +126,7 @@ test('payday: the 23rd, or the working day before (weekends and England & Wales 
 });
 
 test('payslips with their figures only in PDF form fields (2011-15 payroll layout)', () => {
-  const fields = { ZYW2PAY10: ['SALARY'], ZYW2MTP010: ['   2000.00'], ZYW2PAY20: ['OVERTIME'], ZYW2MTP020: ['  150.00'],
+  const fields = { ZYW2PAY10: ['SALARY'], ZYW2MTP010: ['   2000.00'], ZYW2PAY20: ['O/T HOURS'], ZYW2MTP020: ['  100.00'], ZYW2PAY30: ['O/T PREM'], ZYW2MTP030: ['  50.00'],
     ZYW2DED10: ['TAX'], ZYW2MTD010: ['  250.00'], ZYW2DED20: ['NI CAT A'], ZYW2MTD020: ['  170.00'], ZYW2DED30: [''], ZYW2MTD030: [''],
     ZYW2PAYTOT0: ['   2150.00'], ZYW2DEDTOT0: ['  420.00'], ZYW2PAYNET0: ['   1730.00'], ZYW2PAYGRO0: ['  9000.00'], ZYW2NIPAID0: [' 700.00'],
     ZYW2TAXCOD0: ['   747L'], ZYW2ENDPER0: ['2011-11-30'] };
