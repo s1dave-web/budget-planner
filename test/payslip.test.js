@@ -136,3 +136,29 @@ test('payslips with their figures only in PDF form fields (2011-15 payroll layou
   assert.strictEqual(r.fields.taxCode, '747L'); assert.strictEqual(r.fields.payDate, '2011-11-30');
   assert.strictEqual(C.parsePayslipForm({ Name: ['x'] }), null);
 });
+
+test('weekly agency payslip: "NI1" label, amount and label in one piece, tax status heading', () => {
+  const at = (x, y, s, w) => ({ page: 1, x, y, w: w || s.length * 3.3, s }); // roughly the widths pdf.js reports for this layout
+  const items = [
+    at(324, 466, 'Pay date'), at(381, 466, 'Period'), at(418, 466, 'Tax status'),
+    at(312, 445, '06/12/2013'), at(386, 445, '35'), at(419, 445, '0T W1'),
+    at(37, 399, 'Description'), at(271, 399, 'Amount'), at(300, 399, 'Description'), at(497, 399, 'Amount'),
+    at(37, 381, 'Basic Hours 1'), at(200, 381, '40x8.00'), at(264, 381, '320.00 Tax', 53), at(497, 381, '64.00'),
+    at(300, 370, 'NI1 employee per'), at(497, 370, '20.52'),
+    at(526, 383, 'Gross pay for tax'), at(548, 363, '320.00'), at(538, 344, 'Total pay'), at(548, 323, '320.00'),
+    at(527, 304, 'Total deductions'), at(553, 283, '84.52'), at(538, 225, 'NET PAY'), at(548, 204, '235.48'),
+  ];
+  const { fields: f } = C.parsePayslipItems(items);
+  assert.deepStrictEqual([f.gross, f.tax, f.ni, f.net, f.other, f.basic, f.taxCode, f.freq], [320, 64, 20.52, 235.48, 0, 320, '0T W1', 'weekly']);
+});
+
+test('earnings history scales weekly payslips to monthly figures', () => {
+  const slip = (payDate, basic, freq) => ({ payDate, gross: basic, tax: 0, ni: 0, pension: 0, studentLoan: 0, other: 0, net: basic, basic, ...(freq ? { freq } : {}) });
+  const D = { payslips: [slip('2013-05-31', 1300), slip('2013-06-30', 1300), ...Array.from({ length: 4 }, (_, i) => slip(`2013-11-${String(8 + i * 7).padStart(2, '0')}`, 300, 'weekly'))] };
+  const H = C.earningsHistory(D), y = H.years[0];
+  assert.strictEqual(y.months_covered, round(2 + 4 * 12 / 52));
+  assert.strictEqual(y.avg_gross_month, round((2600 + 1200) / (2 + 48 / 52)));
+  assert.strictEqual(H.basic_now.monthly, 1300); // £300 a week is £1,300 a month: no rise or cut
+  assert.deepStrictEqual(H.rises, []);
+  function round(v) { return Math.round(v * 100) / 100; }
+});

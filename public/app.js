@@ -1471,6 +1471,7 @@ function editSlip(id, prefill, file) {
     ${prefill ? `<p class="sub" style="margin-top:-8px">Read ${prefill.found} of 8 details from <b>${esc(file.name)}</b>. Check them against the PDF before saving.</p>` : ''}
     ${ex?.file ? `<p style="margin-top:-6px"><a href="/api/payslips/${ex.id}.pdf" target="_blank" rel="noopener">Open the PDF ↗</a></p>` : ''}
     <div class="frow">${F('Pay date', `<input name="payDate" type="date" value="${esc(s.payDate || '')}">`)}${F('Tax code', `<input name="taxCode" value="${esc(s.taxCode || '')}" placeholder="1257L">`)}</div>
+    <div class="frow">${F('Paid', `<select name="freq">${[['monthly', 'Monthly'], ['weekly', 'Weekly'], ['fortnightly', 'Fortnightly'], ['four_weekly', 'Every 4 weeks']].map(([v, l]) => `<option value="${v}" ${(s.freq || 'monthly') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}<div></div></div>
     <div class="frow">${n('gross', 'Gross pay')}${n('tax', 'Income tax')}</div>
     <div class="frow">${n('ni', 'National Insurance')}${n('pension', 'Pension (you)')}</div>
     <label class="toggle"><input type="checkbox" name="pensionSacrifice" ${s.pensionSacrifice ? 'checked' : ''}> Pension is salary sacrifice (already taken off gross)</label>
@@ -1483,7 +1484,7 @@ function editSlip(id, prefill, file) {
     <label class="toggle"><input type="checkbox" name="link" ${linked ? 'checked' : ''}> Use net pay as that month’s <b>verified</b> salary</label>
     <div class="sheet-actions">${ex ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">${ex ? 'Save' : 'Confirm & save'}</button></div>`,
   (el) => {
-    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])), basic: val('basic') === '' ? null : +val('basic'), overtime: val('overtime') === '' ? null : +val('overtime'), employerPension: val('employerPension') === '' ? null : +val('employerPension'), bonus: val('bonus') === '' ? null : +val('bonus'), holidaySold: val('holidaySold') === '' ? null : +val('holidaySold') });
+    const read = () => ({ ...s, payDate: val('payDate'), taxCode: val('taxCode').trim().toUpperCase(), note: val('note').trim(), pensionSacrifice: el.querySelector('[name=pensionSacrifice]').checked, ...Object.fromEntries(['gross', 'tax', 'ni', 'pension', 'studentLoan', 'other', 'net'].map(k => [k, +val(k) || 0])), basic: val('basic') === '' ? null : +val('basic'), overtime: val('overtime') === '' ? null : +val('overtime'), employerPension: val('employerPension') === '' ? null : +val('employerPension'), bonus: val('bonus') === '' ? null : +val('bonus'), holidaySold: val('holidaySold') === '' ? null : +val('holidaySold'), freq: val('freq') === 'monthly' ? undefined : val('freq') });
     const recon = () => {
       const r = read(), exp = r.gross - r.tax - r.ni - (r.pensionSacrifice ? 0 : r.pension) - r.studentLoan - r.other, d = r.net - exp;
       const k = r.payDate ? Core.keyForDate(D, r.payDate) : null;
