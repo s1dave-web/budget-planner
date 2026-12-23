@@ -1451,9 +1451,17 @@ async function pdfItems(bytes) {
     const tc = await (await doc.getPage(n)).getTextContent();
     for (const it of tc.items) if (it.str && it.str.trim()) items.push({ page: n, x: it.transform[4], y: it.transform[5], w: it.width, s: it.str.trim() });
   }
-  return items;
+  // some payroll PDFs keep every figure in form fields and have no page text at all
+  let fields = null;
+  try { const fo = await doc.getFieldObjects(); if (fo) fields = Object.fromEntries(Object.entries(fo).map(([k, v]) => [k, v.map(x => x.value)])); } catch {}
+  return { items, fields };
 }
-const readSlip = async (file) => Core.parsePayslipItems(await pdfItems(new Uint8Array(await file.arrayBuffer())), D.pay.pensionType === 'sacrifice');
+const readSlip = async (file) => {
+  const { items, fields } = await pdfItems(new Uint8Array(await file.arrayBuffer())), sac = D.pay.pensionType === 'sacrifice';
+  const form = fields && Core.parsePayslipForm(fields, sac);
+  if (form && (form.addsUp || items.length < 5)) return form;
+  return Core.parsePayslipItems(items, sac);
+};
 function editSlip(id, prefill, file) {
   const ex = id ? D.payslips.find(x => x.id === id) : null;
   const s = ex || { id: uid().replace(/[^a-z0-9]/g, '').padEnd(10, '0'), payDate: today(), taxCode: '', gross: 0, tax: 0, ni: 0, pension: 0, pensionSacrifice: D.pay.pensionType === 'sacrifice', studentLoan: 0, other: 0, net: 0, note: '', ...(prefill?.fields || {}) };

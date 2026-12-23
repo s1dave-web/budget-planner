@@ -385,8 +385,9 @@ test('0% deal: shows whether a debt is cleared before interest starts', () => {
 test('debt progress: paid off since taken out, and time through the term', () => {
   const D = budget(), base = [{ from: '2020-01-01', rate: 4 }];
   const d = { id: 'm', name: 'Mortgage', balance: 54751.44, balanceDate: '2026-12-03', apr: 4.56, payment: 750, termEnd: '2034-05-01', original: 92000, startDate: '2017-03-01' };
-  const g = C.debtProgress(d, C.debtProjection(D, d, base), '2026-12-16');
-  assert.ok(g.pct > 39 && g.pct < 41); assert.ok(g.time_pct > 55 && g.time_pct < 58); assert.strictEqual(g.end_is_term, true);
+  const P = C.debtProjection(D, d, base), g = C.debtProgress(d, P, '2026-12-16');
+  // the balance "now" moves on with the real date as monthly payments are assumed, so check against it
+  assert.ok(P.now < 54751.44 && P.now > 40000); assert.strictEqual(g.pct, Math.round((92000 - P.now) / 92000 * 10000) / 100); assert.ok(g.time_pct > 55 && g.time_pct < 58); assert.strictEqual(g.end_is_term, true);
   assert.strictEqual(C.debtProgress({ ...d, original: undefined }, C.debtProjection(D, d, base)), null);
   const noStart = C.debtProgress({ ...d, startDate: undefined }, C.debtProjection(D, d, base));
   assert.ok(noStart.pct > 0); assert.strictEqual(noStart.time_pct, undefined);
