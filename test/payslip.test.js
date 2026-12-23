@@ -162,3 +162,19 @@ test('earnings history scales weekly payslips to monthly figures', () => {
   assert.deepStrictEqual(H.rises, []);
   function round(v) { return Math.round(v * 100) / 100; }
 });
+
+test('weekly payslip with a tax refund, early in the tax year', () => {
+  const at = (x, y, s, w) => ({ page: 1, x, y, w: w || s.length * 3.3, s });
+  const items = [
+    at(324, 466, 'Pay date'), at(381, 466, 'Period'), at(418, 466, 'Tax status'),
+    at(312, 445, '18/04/2014'), at(386, 445, '2'), at(419, 445, '1000L'),
+    at(37, 399, 'Description'), at(271, 399, 'Amount'), at(300, 399, 'Description'), at(497, 399, 'Amount'),
+    at(37, 381, 'Basic Hours 1'), at(200, 381, '40.00x8.00'), at(264, 381, '320.00'), at(300, 381, 'NI1 employee per'), at(497, 381, '20.52'),
+    at(300, 370, 'Tax'), at(497, 370, '-50.00'),
+    at(526, 383, 'Gross pay for tax'), at(548, 363, '320.00'), at(538, 344, 'Total pay'), at(548, 323, '320.00'),
+    at(527, 304, 'Total deductions'), at(553, 283, '-29.48'), at(538, 225, 'NET PAY'), at(548, 204, '349.48'),
+  ];
+  const { fields: f, addsUp } = C.parsePayslipItems(items);
+  assert.strictEqual(addsUp, true);
+  assert.deepStrictEqual([f.gross, f.tax, f.ni, f.net, f.freq], [320, -50, 20.52, 349.48, 'weekly']);
+});
