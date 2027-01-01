@@ -438,3 +438,16 @@ test('weekly bills land on every chosen weekday in the pay period', () => {
   D.recurring[0].weekday = 5;
   assert.strictEqual(C.pruneRecurring(D, D.recurring[0], '2027-01').length, 4);
 });
+
+test('a car counts towards net worth, not savings, and loses value between valuations', () => {
+  const D = { savings: { accounts: [
+    { id: 'isa', name: 'ISA', type: 'cash_isa', balances: [{ date: '2026-01-01', value: 1000 }] },
+    { id: 'car', name: 'Golf', type: 'vehicle', note: '2014 GTI', balances: [{ date: '2026-01-01', value: 10000, mileage: 50000 }] } ] } };
+  const S = C.savingsSummary(D, { t: '2027-01-01', debtsNow: 500 });
+  assert.strictEqual(S.total, 1000);
+  assert.ok(S.assets > 8990 && S.assets < 9010, String(S.assets)); // 10% a year by default
+  assert.strictEqual(S.net_worth, C.round2(1000 + S.assets - 500));
+  const car = S.accounts.find(a => a.id === 'car');
+  assert.deepStrictEqual([car.asset, car.details, car.mileage, car.assumed_growth_pct], [true, '2014 GTI', 50000, -10]);
+  assert.strictEqual(C.accountValue(D, D.savings.accounts[1], '2027-01-01').estimated, true);
+});

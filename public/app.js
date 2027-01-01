@@ -214,7 +214,7 @@ function vOverview() {
       </div>
       ${accounts().length ? (() => { const S = Core.savingsSummary(D, { debtsNow: debtNow }); return `<h2>Savings</h2><div class="card grid g3" data-act="nav" data-v="savings" style="cursor:pointer">
         <div class="stat"><div class="label">Saved</div><div class="value num">${money(Math.round(S.total))}</div><div class="hint">pensions ${money(Math.round(S.pensions))}</div></div>
-        <div class="stat"><div class="label">Net worth</div><div class="value num ${S.net_worth >= 0 ? 'pos' : 'neg'}">${money(Math.round(S.net_worth))}</div><div class="hint">after debts</div></div>
+        <div class="stat"><div class="label">Net worth</div><div class="value num ${S.net_worth >= 0 ? 'pos' : 'neg'}">${money(Math.round(S.net_worth))}</div><div class="hint">${S.assets ? `incl. ${money(Math.round(S.assets))} assets, ` : ''}after debts</div></div>
         ${S.isa && (S.isas || S.isa.used) ? `<div class="stat"><div class="label">ISA left</div><div class="value num">${money(Math.round(S.isa.left))}</div><div class="hint">${S.isa.tax_year}</div></div>` : ''}
       </div>`; })() : ''}
     </div>
@@ -881,7 +881,7 @@ function currentMove() {
 
 // ---- savings & pensions
 const HOLD_COLORS = ['#2f6f5e', '#c9893a', '#5b7cfa', '#b4534a', '#8b5cf6', '#14b8a6', '#ec4899', '#64748b'];
-const TYPE_COLOR = { sipp: '#5b7cfa', workplace: '#8b5cf6', stocks_isa: '#2f6f5e', cash_isa: '#14b8a6', lisa: '#c9893a', invest: '#0f766e', savings: '#0ea5e9', other: '#64748b' };
+const TYPE_COLOR = { sipp: '#5b7cfa', workplace: '#8b5cf6', stocks_isa: '#2f6f5e', cash_isa: '#14b8a6', lisa: '#c9893a', invest: '#0f766e', savings: '#0ea5e9', other: '#64748b', vehicle: '#b4534a', property: '#7c5e3c', asset: '#475569' };
 const accounts = () => ((D.savings ||= { accounts: [] }).accounts ||= []);
 const debtsToday = () => sum(D.debts.map(d => debtStats(d).now));
 const pct = (n) => n == null ? '—' : `${Math.round(n * 10) / 10}%`;
@@ -899,17 +899,18 @@ function vSavings() {
     const v = Core.accountValue(D, a, t), info = S.accounts.find(x => x.id === a.id);
     const p = { name: a.name, logo: a.logo, color: TYPE_COLOR[a.type] };
     const pts = [...(a.balances || []).filter(b => b.date <= t).map(b => ({ bal: +b.value })), ...(v.estimated ? [{ bal: v.value }] : [])];
-    const g = Core.growthOf(a);
+    const g = Core.growthOf(a), asset = Core.isAsset(a);
+    const chg = (gr) => asset ? `${gr >= 0 ? '+' : '−'}${money(Math.abs(gr))} assumed ${g < 0 ? `depreciation at ${-g}%` : `change at ${g}%`} a year` : `${gr >= 0 ? '+' : '−'}${money(Math.abs(gr))} assumed growth at ${g}%`;
     return `<div class="card acct">
-      <div class="top">${logo(p, 'lg')}<div style="flex:1;min-width:0"><b>${esc(a.name)}</b><div class="sub">${esc(Core.SAVINGS_TYPES[a.type] || a.type)}${a.provider ? ' · ' + esc(a.provider) : ''}</div></div>
+      <div class="top">${logo(p, 'lg')}<div style="flex:1;min-width:0"><b>${esc(a.name)}</b><div class="sub">${esc(Core.SAVINGS_TYPES[a.type] || a.type)}${a.provider ? ' · ' + esc(a.provider) : ''}${asset && a.note ? ' · ' + esc(a.note) : ''}</div></div>
         <div style="text-align:right"><div class="value num" style="font:600 24px var(--serif)">${money(v.value, { pence: true })}</div>
         <div class="sub">${v.estimated ? '<span class="badge est">estimate</span>' : v.last ? 'as of ' + dLabel(v.last.date) : ''}</div></div></div>
-      ${v.last ? `<div class="sub" style="margin-top:8px">${v.estimated ? `Last balance ${money(+v.last.value, { pence: true })} on ${dLabel(v.last.date)}${v.last.estimate ? ' (rough)' : ''}${v.added ? ` · +${money(v.added, { pence: true })} paid in${a.fromPayslips ? ' from payslips' : ''}` : ''}${Math.abs(v.growth) >= 0.5 ? ` · ${v.growth >= 0 ? '+' : '−'}${money(Math.abs(v.growth))} assumed growth at ${g}%` : ''}`
-        : v.change != null ? `<span class="${v.change >= 0 ? 'pos' : 'neg'}">${v.change >= 0 ? '+' : '−'}${money(Math.abs(v.change), { pence: true })}${v.change_pct != null ? ` (${v.change_pct >= 0 ? '+' : ''}${v.change_pct}%)` : ''}</span> since the balance before` : 'First balance recorded'}</div>` : `<div class="sub" style="margin-top:8px">No balance yet — add one.</div>`}
+      ${v.last ? `<div class="sub" style="margin-top:8px">${v.estimated ? `Last balance ${money(+v.last.value, { pence: true })} on ${dLabel(v.last.date)}${v.last.estimate ? ' (rough)' : ''}${v.added ? ` · +${money(v.added, { pence: true })} paid in${a.fromPayslips ? ' from payslips' : ''}` : ''}${Math.abs(v.growth) >= 0.5 ? ` · ${chg(v.growth)}` : ''}${v.last.mileage ? ` · ${v.last.mileage.toLocaleString('en-GB')} miles then` : ''}`
+        : v.change != null ? `<span class="${v.change >= 0 ? 'pos' : 'neg'}">${v.change >= 0 ? '+' : '−'}${money(Math.abs(v.change), { pence: true })}${v.change_pct != null ? ` (${v.change_pct >= 0 ? '+' : ''}${v.change_pct}%)` : ''}</span> since the ${asset ? 'valuation' : 'balance'} before${v.last.mileage ? ` · ${v.last.mileage.toLocaleString('en-GB')} miles` : ''}` : asset ? `First valuation${v.last.mileage ? ` · ${v.last.mileage.toLocaleString('en-GB')} miles` : ''}` : 'First balance recorded'}</div>` : `<div class="sub" style="margin-top:8px">No balance yet — add one.</div>`}
       ${holdingsBar(info.holdings, v.value)}
       ${a.sync ? `<div class="sub" style="margin-top:8px">Synced with Trading 212 ${ago(a.sync.at)}${a.sync.invested ? ` · paid in ${money(Math.round(a.sync.invested))}, ${a.sync.gain >= 0 ? '+' : '−'}${money(Math.abs(Math.round(a.sync.gain)))} gain` : ''}${(() => { const dv = sum((a.dividends || []).filter(x => Core.taxYearOf(x.date) === Core.taxYearOf(t)).map(x => x.amount)); return dv ? ` · ${money(dv, { pence: true })} dividends this tax year` : ''; })()}</div>` : ''}
       ${spark(pts)}
-      <div class="row-btns" style="margin-top:12px"><button class="btn sm primary" data-act="sv-bal" data-id="${esc(a.id)}">Update balance</button><button class="btn sm" data-act="sv-add" data-id="${esc(a.id)}">${Core.isPension(a) && a.fromPayslips ? 'Add extra payment' : 'Add payment'}</button><button class="btn sm ghost" data-act="sv-edit" data-id="${esc(a.id)}">Edit</button>${a.sync ? `<button class="btn sm ghost" data-act="t212-sync">↻ Sync</button>` : ''}</div>
+      <div class="row-btns" style="margin-top:12px"><button class="btn sm primary" data-act="sv-bal" data-id="${esc(a.id)}">${asset ? 'Update value' : 'Update balance'}</button>${asset ? '' : `<button class="btn sm" data-act="sv-add" data-id="${esc(a.id)}">${Core.isPension(a) && a.fromPayslips ? 'Add extra payment' : 'Add payment'}</button>`}<button class="btn sm ghost" data-act="sv-edit" data-id="${esc(a.id)}">Edit</button>${a.sync ? `<button class="btn sm ghost" data-act="t212-sync">↻ Sync</button>` : ''}</div>
     </div>`;
   }).join('');
   const pensionPart = P ? (() => {
@@ -930,12 +931,12 @@ function vSavings() {
     <p class="sub">Tax and NI saved are estimates: 20%/40% income tax and your NI rate at the time${P.sacrifice ? ' (salary sacrifice saves NI as well)' : ''}.</p>`;
   })() : '';
   return `
-  <div class="head"><div><h1>Savings</h1><div class="sub">ISAs, pensions and savings. Values between balance updates are estimates: last balance + money paid in + assumed growth.</div></div><div class="row-btns"><button class="btn primary" data-act="sv-edit">＋ Add account</button></div></div>
+  <div class="head"><div><h1>Savings</h1><div class="sub">ISAs, pensions, savings and things you own. Values between updates are estimates: last balance + money paid in + assumed growth (or a car's depreciation).</div></div><div class="row-btns"><button class="btn primary" data-act="sv-edit">＋ Add account</button></div></div>
   <div class="grid g4">
-    <div class="card stat hero"><div class="label">Saved & invested</div><div class="value num">${money(Math.round(S.total))}</div><div class="hint">${L.length} account${L.length === 1 ? '' : 's'}${S.estimated ? ' · includes estimates' : ''}</div></div>
+    <div class="card stat hero"><div class="label">Saved & invested</div><div class="value num">${money(Math.round(S.total))}</div><div class="hint">${L.filter(a => !Core.isAsset(a)).length} account${L.filter(a => !Core.isAsset(a)).length === 1 ? '' : 's'}${S.estimated ? ' · includes estimates' : ''}</div></div>
     <div class="card stat"><div class="label">Pensions</div><div class="value num">${money(Math.round(S.pensions))}</div><div class="hint">${S.pension_paid_in_this_year ? money(Math.round(S.pension_paid_in_this_year)) + ' paid in this tax year' : 'locked away until 57'}</div></div>
     <div class="card stat"><div class="label">ISAs</div><div class="value num">${money(Math.round(S.isas))}</div><div class="hint">${S.other ? money(Math.round(S.other)) + ' other savings' : 'tax-free'}</div></div>
-    <div class="card stat"><div class="label">Net worth</div><div class="value num ${S.net_worth >= 0 ? 'pos' : 'neg'}">${money(Math.round(S.net_worth))}</div><div class="hint">savings − ${money(Math.round(dNow))} debts</div></div>
+    <div class="card stat"><div class="label">Net worth</div><div class="value num ${S.net_worth >= 0 ? 'pos' : 'neg'}">${money(Math.round(S.net_worth))}</div><div class="hint">savings${S.assets ? ` + ${money(Math.round(S.assets))} assets` : ''} − ${money(Math.round(dNow))} debts</div></div>
   </div>
   ${L.some(Core.isIsa) || isa.used ? `<div class="card" style="margin-top:14px">
     <div class="head" style="margin-bottom:8px;align-items:baseline"><b>ISA allowance ${isa.tax_year}</b><span class="sub">${money(isa.used)} of ${money(isa.allowance)} used · <b>${money(isa.left)}</b> left · ${daysLeft} days to 5 April</span></div>
@@ -957,16 +958,19 @@ function editAccount(id) {
     <div class="frow">${F('Name', `<input name="name" value="${esc(a.name)}" placeholder="e.g. Trading 212 SIPP">`)}${F('Type', `<select name="type">${Object.entries(Core.SAVINGS_TYPES).map(([k, l]) => `<option value="${k}" ${k === a.type ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}</div>
     <div class="frow">${F('Provider', `<input name="provider" value="${esc(a.provider || '')}" placeholder="e.g. Trading 212">`)}${F('Logo', `<input name="logo" value="${esc(a.logo || '')}" placeholder="e.g. trading212.com">`)}</div>
     ${ex ? '' : `<div class="frow">${F('Balance now (£)', `<input name="bal" type="number" step="0.01" inputmode="decimal">`)}${F('On', `<input name="balDate" type="date" value="${today()}">`)}</div>`}
-    <div class="frow">${F('Assumed growth % a year', `<input name="growth" type="number" step="0.1" value="${esc(a.growth ?? '')}" placeholder="${a.type === 'workplace' ? '5' : '0'}">`, 'Used to estimate between balance updates. Interest rate for cash.')}<div></div></div>
+    <div class="frow">${F('Assumed growth % a year', `<input name="growth" type="number" step="0.1" value="${esc(a.growth ?? '')}" placeholder="${a.type === 'workplace' ? '5' : a.type === 'vehicle' ? '-10' : '0'}">`, 'Used to estimate between updates. Interest rate for cash; negative for something that loses value, like a car.')}<div></div></div>
     <div id="wp-opts">
       <label class="toggle"><input type="checkbox" name="fromPayslips" ${a.fromPayslips ? 'checked' : ''}> Add pension contributions from my payslips (you + employer)</label>
       <label class="toggle"><input type="checkbox" name="incl" ${a.employerIncludesSacrifice ? 'checked' : ''}> The payslip’s employer figure already includes my sacrificed amount</label>
     </div>
     <div id="sipp-opts"><label class="toggle"><input type="checkbox" name="relief" ${a.relief !== false ? 'checked' : ''}> Add 25% tax relief to payments I make (relief at source)</label></div>
-    <div class="field"><label>Funds</label><div id="hold-rows">${holdRows()}</div><button type="button" class="btn sm" data-hadd>＋ Add fund</button></div>
+    <div class="frow" id="asset-opts">${F('Details', `<input name="note" value="${esc(a.note || '')}" placeholder="e.g. 2014 Golf GTI DSG, 5 door">`)}<div></div></div>
+    <div class="field" id="fund-opts"><label>Funds</label><div id="hold-rows">${holdRows()}</div><button type="button" class="btn sm" data-hadd>＋ Add fund</button></div>
     <div class="sheet-actions">${ex ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
     const readHold = () => $$('#hold-rows [data-hi]', el).forEach(row => { const h = hold[+row.dataset.hi], g = (f) => row.querySelector(`[data-hf="${f}"]`).value; h.ticker = g('ticker').trim().toUpperCase(); h.name = g('name').trim(); h.pct = +g('pct') || 0; });
-    const showOpts = () => { const ty = val('type'); $('#wp-opts', el).hidden = ty !== 'workplace'; $('#sipp-opts', el).hidden = ty !== 'sipp' && ty !== 'lisa'; };
+    const showOpts = () => { const ty = val('type'); $('#wp-opts', el).hidden = ty !== 'workplace'; $('#sipp-opts', el).hidden = ty !== 'sipp' && ty !== 'lisa';
+      const as = Core.ASSET_TYPES.includes(ty); $('#asset-opts', el).hidden = !as; $('#fund-opts', el).hidden = as;
+      $('[name=growth]', el).placeholder = ty === 'workplace' ? '5' : ty === 'vehicle' ? '-10' : '0'; };
     el.onchange = (e) => { if (e.target.name === 'type') showOpts(); };
     el.oninput = (e) => { if (e.target.dataset.hf === 'pct') { readHold(); const s = $('#hsum', el); if (s) s.textContent = `Adds up to ${Math.round(sum(hold.map(h => +h.pct || 0)) * 10) / 10}%`; } };
     showOpts();
@@ -983,6 +987,7 @@ function editAccount(id) {
       if (a.type === 'workplace') { a.fromPayslips = chk('fromPayslips'); a.employerIncludesSacrifice = chk('incl'); } else { delete a.fromPayslips; delete a.employerIncludesSacrifice; }
       if (a.type === 'sipp' || a.type === 'lisa') a.relief = chk('relief'); else delete a.relief;
       if (a.growth == null) delete a.growth;
+      if (Core.ASSET_TYPES.includes(a.type)) { a.note = val('note').trim(); if (!a.note) delete a.note; a.holdings = []; }
       if (!ex && val('bal') !== '') a.balances = [{ date: val('balDate') || today(), value: Math.round(+val('bal') * 100) / 100 }];
       if (ex) Object.assign(ex, a); else accounts().push(a);
       closeSheet(); commit();
@@ -992,11 +997,11 @@ function editAccount(id) {
 function editBalance(id) {
   const a = accounts().find(x => x.id === id); if (!a) return;
   const v = Core.accountValue(D, a, today());
-  const hist = () => [...(a.balances || [])].reverse().slice(0, 12).map(b => `<div class="mini-row"><span>${dLabel(b.date)}${b.estimate ? ' <span class="badge est">rough</span>' : ''}${b.note ? ` <small class="sub">${esc(b.note)}</small>` : ''}</span><b class="num">${money(+b.value, { pence: true })}</b><button type="button" class="btn sm ghost danger" data-bdel="${esc(b.date)}">✕</button></div>`).join('') || '<p class="sub">None yet.</p>';
+  const hist = () => [...(a.balances || [])].reverse().slice(0, 12).map(b => `<div class="mini-row"><span>${dLabel(b.date)}${b.estimate ? ' <span class="badge est">rough</span>' : ''}${b.mileage ? ` <small class="sub">${b.mileage.toLocaleString('en-GB')} mi</small>` : ''}${b.note ? ` <small class="sub">${esc(b.note)}</small>` : ''}</span><b class="num">${money(+b.value, { pence: true })}</b><button type="button" class="btn sm ghost danger" data-bdel="${esc(b.date)}">✕</button></div>`).join('') || '<p class="sub">None yet.</p>';
   openSheet(`<h3>${esc(a.name)} balance</h3>
-    ${v.estimated ? `<p class="sub" style="margin-top:-8px">Estimated now: <b>${money(v.value, { pence: true })}</b>. Enter the real figure from the app or statement.</p>` : ''}
+    ${v.estimated ? `<p class="sub" style="margin-top:-8px">Estimated now: <b>${money(v.value, { pence: true })}</b>. ${Core.isAsset(a) ? "Enter a fresh valuation (e.g. Parkers or Auto Trader)." : "Enter the real figure from the app or statement."}</p>` : ''}
     <div class="frow">${F('Value (£)', `<input name="value" type="number" step="0.01" inputmode="decimal" placeholder="${v.value}">`)}${F('On', `<input name="date" type="date" value="${today()}">`)}</div>
-    <div class="frow">${F('Note', `<input name="note" placeholder="optional">`)}<div></div></div>
+    <div class="frow">${F('Note', `<input name="note" placeholder="${a.type === 'vehicle' ? 'e.g. Parkers private price' : 'optional'}">`)}${a.type === 'vehicle' ? F('Mileage', `<input name="mileage" type="number" step="1" inputmode="numeric" placeholder="${(a.balances || []).at(-1)?.mileage || ''}">`) : '<div></div>'}</div>
     <label class="toggle"><input type="checkbox" name="estimate"> This is a rough figure</label>
     <div class="field"><label>History</label><div id="bal-hist">${hist()}</div></div>
     <div class="sheet-actions"><button class="btn" data-s="cancel">Close</button><button class="btn primary" data-s="save">Save balance</button></div>`, (el) => {
@@ -1007,7 +1012,7 @@ function editBalance(id) {
       if (val('value') === '') return toast('Enter the value');
       const date = val('date') || today();
       a.balances = (a.balances || []).filter(b => b.date !== date);
-      a.balances.push({ date, value: Math.round(+val('value') * 100) / 100, ...(el.querySelector('[name=estimate]').checked ? { estimate: true } : {}), ...(val('note').trim() ? { note: val('note').trim() } : {}) });
+      a.balances.push({ date, value: Math.round(+val('value') * 100) / 100, ...(el.querySelector('[name=estimate]').checked ? { estimate: true } : {}), ...(val('note').trim() ? { note: val('note').trim() } : {}), ...(el.querySelector('[name=mileage]') && +val('mileage') > 0 ? { mileage: Math.round(+val('mileage')) } : {}) });
       a.balances.sort((x, y) => x.date.localeCompare(y.date));
       closeSheet(); commit(); toast(`${a.name}: ${money(+val('value'), { pence: true })}`);
     };
