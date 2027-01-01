@@ -405,3 +405,9 @@ body.locked main::before { display: none; }
 .prow .tick { font-weight: 700; color: var(--accent, #233653); }
 .mini-row.prof { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mini-row.prof > span:nth-child(2) { flex: 1; min-width: 140px; }
+
+/* assets: bills tagged to a car or property, and its cost to own */
+.billpick { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 4px 0; }
+.billpick label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); cursor: pointer; }
+.asset-costs { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--rule); }
+.asset-costs .mini-row small { margin-left: 2px; }

@@ -122,6 +122,8 @@ On first start after updating, the server reads the employer pension line from p
 
 Add a car, property or anything else you own as a **Car / vehicle**, **Property** or **Other asset** account on the Savings page. Assets count towards net worth but not towards "saved & invested". Between valuations the value changes at the account's assumed growth rate: a car defaults to −10% a year (depreciation), and you can set your own. Record a fresh valuation (Parkers, Auto Trader) with **Update value**; a car's valuation can carry its mileage.
 
+Tag the recurring bills that belong to an asset (a car's insurance, tax, MOT and service) in its **Edit** sheet. The card then shows its **cost to own**: those bills' yearly cost at today's prices plus a year's depreciation, per year and per month, and what the bills actually took in the last 12 months.
+
 ## Trading 212 sync
 
 Settings → **Trading 212** → Connect. Each Trading 212 account (Stocks ISA, Invest) needs its own key, and you can connect as many as you like. In the Trading 212 app, switch to the account, go to *Settings → API (Beta)* and generate a key with read-only permissions (account data, portfolio, history). Every 6 hours the server updates the account's value, fund split, deposits and withdrawals (these count toward the ISA allowance; transfers in from another ISA don't) and dividends. The key is stored in `/data/t212.json` on the server, not in your budget data or exports. Trading 212's API doesn't cover SIPP or Cash ISA accounts yet.

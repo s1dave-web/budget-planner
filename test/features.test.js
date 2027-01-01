@@ -451,3 +451,13 @@ test('a car counts towards net worth, not savings, and loses value between valua
   assert.deepStrictEqual([car.asset, car.details, car.mileage, car.assumed_growth_pct], [true, '2014 GTI', 50000, -10]);
   assert.strictEqual(C.accountValue(D, D.savings.accounts[1], '2027-01-01').estimated, true);
 });
+
+test('an asset\'s tagged bills and depreciation give its cost to own', () => {
+  const D = { payees: { CARINS: { name: 'Car Insurance' }, VTAX: { name: 'Vehicle Tax' } }, periods: {
+      '2026-06': { items: [{ payee: 'CARINS', amount: 330, kind: 'out', paid: true, date: '2026-06-23' }] } },
+    recurring: [{ payee: 'CARINS', amount: 330, freq: 'annual', months: [6], kind: 'out', prices: [{ from: '2026-12-01', amount: 350 }] }, { payee: 'VTAX', amount: 225, freq: 'annual', months: [1], kind: 'out' }],
+    savings: { accounts: [{ id: 'car', name: 'Golf', type: 'vehicle', bills: ['CARINS', 'VTAX'], balances: [{ date: '2027-01-01', value: 11000 }] }] } };
+  const c = C.savingsSummary(D, { t: '2027-01-01', debtsNow: 0 }).accounts[0].costs;
+  assert.deepStrictEqual(c.bills.map(b => b.per_year), [350, 225]); // today's price
+  assert.deepStrictEqual([c.running_per_year, c.depreciation_per_year, c.total_per_year, c.per_month, c.paid_last_12_months], [575, 1100, 1675, 139.58, 330]);
+});

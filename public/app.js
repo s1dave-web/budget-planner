@@ -908,6 +908,13 @@ function vSavings() {
       ${v.last ? `<div class="sub" style="margin-top:8px">${v.estimated ? `Last balance ${money(+v.last.value, { pence: true })} on ${dLabel(v.last.date)}${v.last.estimate ? ' (rough)' : ''}${v.added ? ` · +${money(v.added, { pence: true })} paid in${a.fromPayslips ? ' from payslips' : ''}` : ''}${Math.abs(v.growth) >= 0.5 ? ` · ${chg(v.growth)}` : ''}${v.last.mileage ? ` · ${v.last.mileage.toLocaleString('en-GB')} miles then` : ''}`
         : v.change != null ? `<span class="${v.change >= 0 ? 'pos' : 'neg'}">${v.change >= 0 ? '+' : '−'}${money(Math.abs(v.change), { pence: true })}${v.change_pct != null ? ` (${v.change_pct >= 0 ? '+' : ''}${v.change_pct}%)` : ''}</span> since the ${asset ? 'valuation' : 'balance'} before${v.last.mileage ? ` · ${v.last.mileage.toLocaleString('en-GB')} miles` : ''}` : asset ? `First valuation${v.last.mileage ? ` · ${v.last.mileage.toLocaleString('en-GB')} miles` : ''}` : 'First balance recorded'}</div>` : `<div class="sub" style="margin-top:8px">No balance yet — add one.</div>`}
       ${holdingsBar(info.holdings, v.value)}
+      ${info.costs ? (() => { const c = info.costs; return `<div class="asset-costs">
+        <div class="mini-row"><span><b>Costs to own</b></span><b class="num">${money(Math.round(c.per_month))}<small class="sub">/month</small></b></div>
+        ${c.bills.map(b => `<div class="mini-row"><span>${esc(b.name)}</span><span class="num">${money(Math.round(b.per_year))}<small class="sub">/yr</small></span></div>`).join('')}
+        ${c.depreciation_per_year ? `<div class="mini-row"><span>Depreciation <small class="sub">at ${-g}% a year</small></span><span class="num">${money(Math.round(c.depreciation_per_year))}<small class="sub">/yr</small></span></div>` : ''}
+        <div class="mini-row"><span>Total</span><b class="num">${money(Math.round(c.total_per_year))}<small class="sub">/yr</small></b></div>
+        ${c.bills.length ? `<div class="sub">${money(Math.round(c.paid_last_12_months))} of these bills paid in the last 12 months${c.bills.length ? '' : ''}</div>` : `<div class="sub">Tag its bills (insurance, tax, MOT…) with Edit to see running costs.</div>`}
+      </div>`; })() : ''}
       ${a.sync ? `<div class="sub" style="margin-top:8px">Synced with Trading 212 ${ago(a.sync.at)}${a.sync.invested ? ` · paid in ${money(Math.round(a.sync.invested))}, ${a.sync.gain >= 0 ? '+' : '−'}${money(Math.abs(Math.round(a.sync.gain)))} gain` : ''}${(() => { const dv = sum((a.dividends || []).filter(x => Core.taxYearOf(x.date) === Core.taxYearOf(t)).map(x => x.amount)); return dv ? ` · ${money(dv, { pence: true })} dividends this tax year` : ''; })()}</div>` : ''}
       ${spark(pts)}
       <div class="row-btns" style="margin-top:12px"><button class="btn sm primary" data-act="sv-bal" data-id="${esc(a.id)}">${asset ? 'Update value' : 'Update balance'}</button>${asset ? '' : `<button class="btn sm" data-act="sv-add" data-id="${esc(a.id)}">${Core.isPension(a) && a.fromPayslips ? 'Add extra payment' : 'Add payment'}</button>`}<button class="btn sm ghost" data-act="sv-edit" data-id="${esc(a.id)}">Edit</button>${a.sync ? `<button class="btn sm ghost" data-act="t212-sync">↻ Sync</button>` : ''}</div>
@@ -965,11 +972,16 @@ function editAccount(id) {
     </div>
     <div id="sipp-opts"><label class="toggle"><input type="checkbox" name="relief" ${a.relief !== false ? 'checked' : ''}> Add 25% tax relief to payments I make (relief at source)</label></div>
     <div class="frow" id="asset-opts">${F('Details', `<input name="note" value="${esc(a.note || '')}" placeholder="e.g. 2014 Golf GTI DSG, 5 door">`)}<div></div></div>
+    <div class="field" id="bill-opts"><label>Bills that belong to it</label><div class="billpick">${(() => {
+      const outs = [...new Set(D.recurring.filter(r => (r.kind || 'out') === 'out').map(r => r.payee))];
+      const pre = a.bills || (ex ? [] : outs.filter(c => (D.payees[c]?.category === 'Car') || /car|vehicle|mot\b/i.test(D.payees[c]?.name || '')));
+      return outs.map(c => `<label><input type="checkbox" name="bill" value="${esc(c)}" ${pre.includes(c) ? 'checked' : ''}> ${esc(D.payees[c]?.name || c)}</label>`).join('') || '<span class="sub">No recurring bills yet.</span>';
+    })()}</div><div class="sub">Their yearly cost plus depreciation is what it costs to own.</div></div>
     <div class="field" id="fund-opts"><label>Funds</label><div id="hold-rows">${holdRows()}</div><button type="button" class="btn sm" data-hadd>＋ Add fund</button></div>
     <div class="sheet-actions">${ex ? '<button class="btn danger" data-s="del">Delete</button>' : ''}<button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="save">Save</button></div>`, (el) => {
     const readHold = () => $$('#hold-rows [data-hi]', el).forEach(row => { const h = hold[+row.dataset.hi], g = (f) => row.querySelector(`[data-hf="${f}"]`).value; h.ticker = g('ticker').trim().toUpperCase(); h.name = g('name').trim(); h.pct = +g('pct') || 0; });
     const showOpts = () => { const ty = val('type'); $('#wp-opts', el).hidden = ty !== 'workplace'; $('#sipp-opts', el).hidden = ty !== 'sipp' && ty !== 'lisa';
-      const as = Core.ASSET_TYPES.includes(ty); $('#asset-opts', el).hidden = !as; $('#fund-opts', el).hidden = as;
+      const as = Core.ASSET_TYPES.includes(ty); $('#asset-opts', el).hidden = !as; $('#bill-opts', el).hidden = !as; $('#fund-opts', el).hidden = as;
       $('[name=growth]', el).placeholder = ty === 'workplace' ? '5' : ty === 'vehicle' ? '-10' : '0'; };
     el.onchange = (e) => { if (e.target.name === 'type') showOpts(); };
     el.oninput = (e) => { if (e.target.dataset.hf === 'pct') { readHold(); const s = $('#hsum', el); if (s) s.textContent = `Adds up to ${Math.round(sum(hold.map(h => +h.pct || 0)) * 10) / 10}%`; } };
@@ -987,7 +999,8 @@ function editAccount(id) {
       if (a.type === 'workplace') { a.fromPayslips = chk('fromPayslips'); a.employerIncludesSacrifice = chk('incl'); } else { delete a.fromPayslips; delete a.employerIncludesSacrifice; }
       if (a.type === 'sipp' || a.type === 'lisa') a.relief = chk('relief'); else delete a.relief;
       if (a.growth == null) delete a.growth;
-      if (Core.ASSET_TYPES.includes(a.type)) { a.note = val('note').trim(); if (!a.note) delete a.note; a.holdings = []; }
+      if (Core.ASSET_TYPES.includes(a.type)) { a.note = val('note').trim(); if (!a.note) delete a.note; a.holdings = [];
+        a.bills = $$('[name=bill]:checked', el).map(x => x.value); if (!a.bills.length) delete a.bills; } else delete a.bills;
       if (!ex && val('bal') !== '') a.balances = [{ date: val('balDate') || today(), value: Math.round(+val('bal') * 100) / 100 }];
       if (ex) Object.assign(ex, a); else accounts().push(a);
       closeSheet(); commit();
