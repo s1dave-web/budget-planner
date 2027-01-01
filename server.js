@@ -19,6 +19,11 @@ const { createMcp } = require('./lib/mcp');
 const { createOAuth } = require('./lib/oauth');
 
 const PUB = path.join(__dirname, 'public');
+// a fingerprint of the app's own code: an open page compares it on each data refresh and reloads itself after a redeploy
+const APP_VERSION = (() => { const h = crypto.createHash('sha256');
+  for (const f of ['app.js', 'style.css', 'index.html']) try { h.update(fs.readFileSync(path.join(PUB, f))); } catch {}
+  try { h.update(fs.readFileSync(path.join(__dirname, 'lib', 'core.js'))); } catch {}
+  return h.digest('hex').slice(0, 12); })();
 const SEED = path.join(__dirname, 'seed', 'budget.json');
 const DATA_FILE = path.join(DATA_DIR, 'budget.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
@@ -534,7 +539,7 @@ async function api(req, res, url, p, user, profile) {
     if (p === '/api/push/run' && req.method === 'POST') return send(res, 200, await notifier.run({ force: true, only: profile }));
 
     if (p === '/api/data' && req.method === 'GET') {
-      return send(res, 200, await fsp.readFile(fileFor(profile), 'utf8'), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Profile': profile });
+      return send(res, 200, await fsp.readFile(fileFor(profile), 'utf8'), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Profile': profile, 'X-App-Version': APP_VERSION });
     }
     if (p === '/api/data' && req.method === 'PUT') {
       const body = await readBody(req).catch(() => null);

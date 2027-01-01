@@ -128,8 +128,11 @@ async function api(path, opts = {}) {
   if (r.status === 401) { if (!document.body.classList.contains('locked')) showLogin(); throw new Error('auth'); }
   return r;
 }
+// the server's code fingerprint when this page loaded: if a data refresh brings a different one, the app was redeployed
+let APPV = null;
+const newVersion = (r) => { const v = r.headers.get('X-App-Version'); if (!v) return false; if (!APPV) APPV = v; return v !== APPV; };
 async function load() {
-  const r = await api('/api/data');
+  const r = await api('/api/data'); newVersion(r);
   const j = await r.json();
   D = j.data; REV = j.rev;
   setSync(j.savedAt ? 'Saved ' + new Date(j.savedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : 'Loaded');
@@ -150,7 +153,9 @@ async function save() {
 }
 async function pull() {
   if (document.visibilityState !== 'visible' || dirty || saving || !D || !wrap.hidden || document.activeElement?.matches('input,select')) return;
-  try { const r = await api('/api/data'); const j = await r.json(); if (j.rev !== REV && !dirty) { D = j.data; REV = j.rev; render(); toast('Updated with the latest changes'); } } catch {}
+  try { const r = await api('/api/data');
+    if (newVersion(r)) { toast('App updated — reloading'); return setTimeout(() => location.reload(), 900); } // nothing unsaved: pull only runs when idle
+    const j = await r.json(); if (j.rev !== REV && !dirty) { D = j.data; REV = j.rev; render(); toast('Updated with the latest changes'); } } catch {}
 }
 document.addEventListener('visibilitychange', pull);
 setInterval(pull, 20000);
