@@ -120,9 +120,9 @@ On first start after updating, the server reads the employer pension line from p
 
 ### Cars and other assets
 
-Add a car, property or anything else you own as a **Car / vehicle**, **Property** or **Other asset** account on the Savings page. Assets count towards net worth but not towards "saved & invested". Between valuations the value changes at the account's assumed growth rate: a car defaults to −10% a year (depreciation), and you can set your own. Record a fresh valuation (Parkers, Auto Trader) with **Update value**; a car's valuation can carry its mileage.
+Add a car, property or anything else you own as a **Car / vehicle**, **Property** or **Other asset** account on the Savings page. Assets count towards net worth but not towards "saved & invested". Between valuations the value changes at the account's assumed growth rate: with at least a year between its first and latest valuations (the price you paid counts), the rate is worked out from them; otherwise a car is assumed to lose 10% a year. You can set your own. Record a fresh valuation (Parkers, Auto Trader) with **Update value**; a car's valuation can carry its mileage.
 
-Tag the recurring bills that belong to an asset (a car's insurance, tax, MOT and service) in its **Edit** sheet. The card then shows its **cost to own**: those bills' yearly cost at today's prices plus a year's depreciation, per year and per month, and what the bills actually took in the last 12 months.
+Tag the recurring bills that belong to an asset (a car's insurance, tax, MOT and service) in its **Edit** sheet. The card then shows its **running costs** (those bills at today's prices, per month and per year) and, separately, the **value lost** each year to depreciation, with the combined cost to own and what the bills actually took in the last 12 months.
 
 ## Trading 212 sync
 

@@ -461,3 +461,13 @@ test('an asset\'s tagged bills and depreciation give its cost to own', () => {
   assert.deepStrictEqual(c.bills.map(b => b.per_year), [350, 225]); // today's price
   assert.deepStrictEqual([c.running_per_year, c.depreciation_per_year, c.total_per_year, c.per_month, c.paid_last_12_months], [575, 1100, 1675, 139.58, 330]);
 });
+
+test('a car\'s depreciation comes from its own valuations when there are enough', () => {
+  const car = { id: 'c', type: 'vehicle', balances: [{ date: '2019-02-01', value: 15495 }, { date: '2027-01-01', value: 11000 }] };
+  assert.strictEqual(C.observedRate(car), -4.2);
+  assert.strictEqual(C.growthOf(car), -4.2);
+  assert.strictEqual(C.growthOf({ ...car, balances: [car.balances[1]] }), -10); // one valuation: the default
+  assert.strictEqual(C.growthOf({ ...car, growth: -6 }), -6); // a rate you set wins
+  const c = C.assetCosts({ recurring: [], payees: {}, periods: {} }, car, '2027-01-01');
+  assert.deepStrictEqual([c.depreciation_per_year, c.depreciation_from, c.running_per_month], [462, 'valuations', 0]);
+});
